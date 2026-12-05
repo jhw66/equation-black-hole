@@ -9,9 +9,9 @@ function createRng(seed = 54321) {
 }
 
 /**
- * Shared GLSL helper to occlude 3D disk/sprite fragments lying behind the Black Hole shadow.
+ * Shared GLSL helpers: Black Hole event-horizon occlusion + procedural Voronoi shatter noise.
  */
-const BH_OCCLUSION_GLSL = /* glsl */ `
+const SHARED_GLSL = /* glsl */ `
   float computeBhOcclusion(vec3 worldPos, vec3 camPos, vec3 bhPos, float shadowRadius) {
     vec3 toFrag = worldPos - camPos;
     float fragDist = length(toFrag);
@@ -20,7 +20,6 @@ const BH_OCCLUSION_GLSL = /* glsl */ `
     vec3 toBh = bhPos - camPos;
     float proj = dot(toBh, rayDir);
 
-    // Only occlude fragments that are actually behind the black hole plane
     if (fragDist <= proj) {
       return 1.0;
     }
@@ -29,120 +28,282 @@ const BH_OCCLUSION_GLSL = /* glsl */ `
     float perpDist = length(closestPt - bhPos);
     return smoothstep(shadowRadius * 0.94, shadowRadius * 1.14, perpDist);
   }
+
+  vec2 hash22(vec2 p) {
+    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+    return fract(sin(p) * 43758.5453123);
+  }
+
+  // Returns vec2(minDistToCenter, edgeDist) for crisp polygonal shattering
+  vec2 voronoiCrack(vec2 x) {
+    vec2 n = floor(x);
+    vec2 f = fract(x);
+
+    vec2 mg, mr;
+    float md = 8.0;
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 g = vec2(float(i), float(j));
+        vec2 o = hash22(n + g);
+        vec2 r = g + o - f;
+        float d = dot(r, r);
+        if (d < md) {
+          md = d;
+          mr = r;
+          mg = g;
+        }
+      }
+    }
+
+    md = 8.0;
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 g = mg + vec2(float(i), float(j));
+        vec2 o = hash22(n + g);
+        vec2 r = g + o - f;
+        if (dot(mr - r, mr - r) > 0.00001) {
+          md = min(md, dot(0.5 * (mr + r), normalize(r - mr)));
+        }
+      }
+    }
+    return vec2(length(mr), md);
+  }
 `;
 
-const ribbonVertexShader = /* glsl */ `
-  varying vec2 vUv;
-  varying vec3 vWorldPos;
-  varying float vRadialNorm;
+const streamVertexShader = /* glsl */ `
+  attribute float aStreamT; // 0.0 = swallowed at photon ring, 1.0 = far outer space
+  attribute float aArcU;    // true arc-length coordinate from inner (0) to outer (L)
 
-  attribute float aRadialNorm;
+  uniform float uTime;
+  uniform float uSpeed;
+  uniform float uProximity;
+  uniform float uShatter;
+  uniform vec3 uBhPos;
+
+  varying vec2 vUv;
+  varying float vStreamT;
+  varying float vArcU;
+  varying vec3 vWorldPos;
+
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
 
   void main() {
     vUv = uv;
-    vRadialNorm = aRadialNorm;
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    vStreamT = aStreamT;
+    vArcU = aArcU;
+
+    vec3 pos = position;
+
+    // Tidal vertex fracturing as camera approaches the singularity!
+    float tearAmt = pow(uProximity, 1.55) * uShatter;
+    if (tearAmt > 0.001) {
+      vec2 shardId = floor(vec2(aArcU * 6.5, uv.y * 5.0));
+      float h1 = hash12(shardId) - 0.5;
+      float h2 = hash12(shardId + 19.7) - 0.5;
+      float h3 = hash12(shardId + 43.1) - 0.5;
+
+      // Stronger spaghettification & shard separation on inner/mid portions of the stream
+      float localShear = (0.45 + 0.95 * (1.0 - aStreamT)) * tearAmt;
+      float pulse = 0.65 + 0.35 * sin(uTime * 11.0 + h1 * 40.0);
+
+      // Pull shards erratically inward and scatter vertically off the ribbon plane
+      vec3 inwardDir = -normalize(pos + vec3(0.0001));
+      pos += inwardDir * (h1 * 1.45 * localShear * pulse);
+      pos.y += h2 * 1.65 * localShear;
+      pos.xz += vec2(h3, -h1) * 0.85 * localShear;
+    }
+
+    vec4 worldPos = modelMatrix * vec4(pos, 1.0);
     vWorldPos = worldPos.xyz;
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
 `;
 
-const ribbonFragmentShader = /* glsl */ `
+const streamFragmentShader = /* glsl */ `
   precision highp float;
 
   varying vec2 vUv;
+  varying float vStreamT;
+  varying float vArcU;
   varying vec3 vWorldPos;
-  varying float vRadialNorm;
 
   uniform sampler2D uMap;
   uniform float uTime;
   uniform float uSpeed;
-  uniform float uScrollSpeed;
-  uniform float uRepeatU;
+  uniform float uInfallSpeed;
+  uniform float uTexScaleU;
   uniform float uOpacity;
   uniform float uBorderGlow;
+  uniform float uProximity;
+  uniform float uShatter;
   uniform vec3 uTint;
   uniform vec3 uBhPos;
   uniform float uShadowRadius;
 
-  ${BH_OCCLUSION_GLSL}
+  ${SHARED_GLSL}
 
   void main() {
-    // Scroll equations right-to-left along the sweeping orbital path (matching video)
-    vec2 uv = vec2(fract(vUv.x * uRepeatU + uTime * uSpeed * uScrollSpeed), vUv.y);
-    vec4 tex = texture2D(uMap, uv);
+    // Non-linear gravitational acceleration along the stream:
+    // Equations accelerate & stretch slightly as they plunge toward vStreamT -> 0!
+    float accelStretch = 1.0 + 0.42 * exp(-vStreamT * 4.5);
+    float flowU = vArcU * uTexScaleU * accelStretch + uTime * uSpeed * uInfallSpeed;
+    vec2 sampleUv = vec2(fract(flowU), vUv.y);
 
-    // Soft cross-ribbon edge feathering
-    float edgeV = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
+    // Tidal shatter UV crack displacement & glowing fracture lines when close to black hole
+    float tearAmt = pow(uProximity, 1.45) * uShatter;
+    float crackGlow = 0.0;
+    float shardMask = 1.0;
 
-    // Optional subtle luminous architectural hairline along top edge (seen on outer hero ribbon)
-    float hairline = uBorderGlow * exp(-abs(vUv.y - 0.96) * 58.0);
+    if (tearAmt > 0.01) {
+      vec2 voroCoord = vec2(flowU * 3.8, vUv.y * 4.5);
+      vec2 voro = voronoiCrack(voroCoord);
+      vec2 cellJitter = hash22(floor(voroCoord)) - 0.5;
 
-    // Radial thermal glow: warm champagne near core, rich antique bronze-gold farther out
+      // Displace UV inside each fractured shard
+      sampleUv = vec2(fract(flowU + cellJitter.x * 0.09 * tearAmt), clamp(vUv.y + cellJitter.y * 0.14 * tearAmt, 0.01, 0.99));
+
+      // Dissolve gaps along Voronoi fractures so the ribbon literally breaks into shards!
+      float crackWidth = 0.025 + 0.13 * tearAmt * (0.45 + 0.55 * (1.0 - vStreamT));
+      shardMask = smoothstep(crackWidth * 0.45, crackWidth * 1.15, voro.y);
+
+      // Glowing molten gold fracture edges along torn shard borders
+      crackGlow = exp(-abs(voro.y - crackWidth) * 32.0) * tearAmt * 1.35;
+    }
+
+    vec4 tex = texture2D(uMap, sampleUv);
+
+    // Crisp ribbon edges with subtle glowing architectural hairline borders
+    float edgeV = smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.94, vUv.y);
+    float topHairline = uBorderGlow * exp(-abs(vUv.y - 0.97) * 62.0);
+    float botHairline = (uBorderGlow * 0.45) * exp(-abs(vUv.y - 0.03) * 62.0);
+    float hairline = (topHairline + botHairline) * shardMask;
+
+    // Smooth fade-in from far deep space (vStreamT -> 1) and plunge into photon ring (vStreamT -> 0)
+    float outerFade = smoothstep(1.0, 0.80, vStreamT);
+    float innerFade = smoothstep(0.0, 0.07, vStreamT);
+    float endEnvelope = outerFade * innerFade;
+
+    // Thermal heating as the stream plunges closer to the event horizon!
     float distToBh = length(vWorldPos - uBhPos);
-    float heat = exp(-max(0.0, distToBh - 3.2) * 0.16);
-    vec3 warmWhite = vec3(1.0, 0.95, 0.85);
-    vec3 col = mix(uTint, warmWhite, clamp(heat * 0.58 + tex.a * 0.22, 0.0, 1.0));
+    float infallHeat = exp(-max(0.0, distToBh - 3.0) * 0.17);
+    vec3 colHot = vec3(1.0, 0.96, 0.86);
+    vec3 col = mix(uTint, colHot, clamp(infallHeat * 0.78 + tex.a * 0.24, 0.0, 1.0));
 
-    // Smooth distance fade at very close camera edge
+    // Close camera soft clip
     float camDist = length(vWorldPos - cameraPosition);
-    float nearFade = smoothstep(1.5, 4.5, camDist);
+    float nearFade = smoothstep(0.9, 3.2, camDist);
 
     // Occlusion behind black hole event horizon shadow
     float bhMask = computeBhOcclusion(vWorldPos, cameraPosition, uBhPos, uShadowRadius);
 
-    // Subtle shimmer along the equations
-    float shimmer = 0.94 + 0.06 * sin(vUv.x * 16.0 - uTime * 1.2);
+    // Subtle longitudinal energy pulse traveling inward along the stream
+    float infallPulse = 0.90 + 0.10 * sin(vArcU * 1.6 + uTime * uSpeed * 2.4);
 
-    float alpha = (tex.a * edgeV * uOpacity + hairline) * nearFade * bhMask * shimmer;
+    float eqAlpha = tex.a * edgeV * uOpacity * shardMask;
+    float alpha = (eqAlpha + hairline + crackGlow * edgeV * 0.55) * endEnvelope * nearFade * bhMask * infallPulse;
     if (alpha < 0.003) discard;
 
-    vec3 outRgb = col * (tex.rgb * tex.a * edgeV * uOpacity * 0.92 + vec3(1.0, 0.90, 0.72) * hairline) * nearFade * bhMask;
+    vec3 eqRgb = col * tex.rgb * eqAlpha * (0.95 + 0.55 * infallHeat);
+    vec3 borderRgb = vec3(1.0, 0.91, 0.72) * hairline;
+    vec3 crackRgb = vec3(1.0, 0.86, 0.60) * crackGlow * edgeV * (0.4 + tex.a);
+
+    vec3 outRgb = (eqRgb + borderRgb + crackRgb) * endEnvelope * nearFade * bhMask * infallPulse;
     gl_FragColor = vec4(outRgb, alpha);
   }
 `;
 
 /**
- * Builds a smooth circular annular ribbon geometry with optional subtle vertical cup/wave.
+ * Builds a genuine 3D infalling tidal spiral ribbon that originates far in deep space (rEnd)
+ * and curves gracefully INWARD to plunge straight into the black hole photon ring (rStart).
+ * Uses true cumulative arc length for UV.x so equations stay undistorted and flow continuously inward!
  */
-function buildAnnularRibbonGeometry({
-  rInner,
-  rOuter,
-  segments = 220,
-  rings = 6,
-  yOffset = 0,
-  yTilt = 0,
-  waveAmp = 0,
-  waveFreq = 2
+function buildInfallingSpiralStreamGeometry({
+  rStart = 2.75,
+  rEnd = 34.0,
+  turns = 1.32,
+  startAngle = 0,
+  widthStart = 1.35,
+  widthEnd = 7.4,
+  segments = 280,
+  widthSegs = 6,
+  yOuter = 0.0,
+  yArcAmp = 0.65,
+  bankAngle = 0.12,
+  spiralPower = 1.08
 }) {
   const positions = [];
   const uvs = [];
-  const radialNorms = [];
+  const streamTs = [];
+  const arcUs = [];
   const indices = [];
 
+  // First pass: compute spine points & cumulative arc length from inner (t=0) to outer (t=1)
+  const spine = [];
+  let cumLen = 0;
+
   for (let i = 0; i <= segments; i++) {
-      const u = i / segments;
-      const angle = u * Math.PI * 2;
-      const sinA = Math.sin(angle);
-      const cosA = Math.cos(angle);
+    const t = i / segments; // 0 = sucked into black hole, 1 = far outer space
+    // Logarithmic/power spiral: tight dramatic curl near core, sweeping majestic arc outside
+    const angle = startAngle + t * turns * Math.PI * 2;
+    const r = rStart * Math.pow(rEnd / rStart, Math.pow(t, spiralPower));
 
-      for (let j = 0; j <= rings; j++) {
-        const v = j / rings;
-        const r = THREE.MathUtils.lerp(rInner, rOuter, v);
-        const wave = waveAmp * Math.sin(angle * waveFreq + v * 1.5);
-        const y = yOffset + (v - 0.5) * yTilt + wave;
+    // Gentle 3D sculptural wave & funneling into y = 0 at the singularity
+    const funnelFactor = smoothstepJS(0.0, 0.35, t);
+    const y = (yOuter * Math.pow(t, 1.2) + Math.sin(t * Math.PI * 2.0 + startAngle) * yArcAmp * t) * funnelFactor;
 
-        // sinA for X, cosA for Z so near side (z > 0) reads left-to-right as u increases;
-        // uv.y = 1 - v so rInner (upper edge on screen) aligns with top of glyphs & hairline!
-        positions.push(r * sinA, y, r * cosA);
-        uvs.push(u, 1.0 - v);
-        radialNorms.push(v);
-      }
+    const x = r * Math.sin(angle);
+    const z = r * Math.cos(angle);
+
+    if (i > 0) {
+      const prev = spine[i - 1];
+      cumLen += Math.hypot(x - prev.x, y - prev.y, z - prev.z);
+    }
+
+    // Ribbon tapers slightly narrower as tidal forces squeeze it into the photon ring
+    const tipOuter = Math.sin(Math.min(1, (1 - t) * 6.0) * Math.PI * 0.5);
+    const halfW = THREE.MathUtils.lerp(widthStart, widthEnd, Math.pow(t, 0.82)) * 0.5 * (0.35 + 0.65 * tipOuter);
+
+    spine.push({ x, y, z, r, angle, t, arcLen: cumLen, halfW });
   }
 
-  const stride = rings + 1;
+  // Second pass: extrude ribbon cross-section perpendicular to radial/spiral direction with subtle 3D banking
+  for (let i = 0; i <= segments; i++) {
+    const p = spine[i];
+    const sinA = Math.sin(p.angle);
+    const cosA = Math.cos(p.angle);
+
+    // Radial outward vector in XZ plane
+    const rx = sinA;
+    const rz = cosA;
+
+    // Subtle 3D tilt/banking on outer reaches that flattens cleanly into the equatorial plane at the photon ring
+    const bank = bankAngle * Math.sin(p.t * Math.PI) * (0.4 + 0.6 * p.t);
+    const cosB = Math.cos(bank);
+    const sinB = Math.sin(bank);
+
+    for (let j = 0; j <= widthSegs; j++) {
+      const v = j / widthSegs; // 0 = inner edge of ribbon, 1 = outer edge of ribbon
+      const offset = (v - 0.5) * 2.0 * p.halfW;
+
+      const vx = p.x + rx * offset * cosB;
+      const vy = p.y + offset * sinB;
+      const vz = p.z + rz * offset * cosB;
+
+      positions.push(vx, vy, vz);
+      // uv.y = 1 - v so inner-facing edge aligns with top of glyphs & crisp top hairline
+      uvs.push(p.t, 1.0 - v);
+      streamTs.push(p.t);
+      arcUs.push(p.arcLen / 18.0); // normalized world arc-length units for crisp text aspect ratio
+    }
+  }
+
+  const stride = widthSegs + 1;
   for (let i = 0; i < segments; i++) {
-    for (let j = 0; j < rings; j++) {
+    for (let j = 0; j < widthSegs; j++) {
       const a = i * stride + j;
       const b = (i + 1) * stride + j;
       const c = (i + 1) * stride + (j + 1);
@@ -155,113 +316,53 @@ function buildAnnularRibbonGeometry({
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geom.setAttribute('aRadialNorm', new THREE.Float32BufferAttribute(radialNorms, 1));
+  geom.setAttribute('aStreamT', new THREE.Float32BufferAttribute(streamTs, 1));
+  geom.setAttribute('aArcU', new THREE.Float32BufferAttribute(arcUs, 1));
   geom.setIndex(indices);
   return geom;
 }
 
-/**
- * Builds a sweeping logarithmic-like spiral ribbon curving inward from rEnd to rStart,
- * creating the unmistakable layered vortex seen from top-down (frame_09) and edge-on (frame_01).
- */
-function buildSpiralRibbonGeometry({
-  rStart = 4.6,
-  rEnd = 24.5,
-  turns = 1.35,
-  startAngle = 0,
-  widthStart = 1.8,
-  widthEnd = 6.8,
-  segments = 240,
-  yOffset = 0,
-  yWaveAmp = 0.25
-}) {
-  const positions = [];
-  const uvs = [];
-  const radialNorms = [];
-  const indices = [];
-
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments; // 0 = inner, 1 = outer
-    const angle = startAngle + t * turns * Math.PI * 2;
-    // Exponential/power spiral spacing (tighter near center, wide sweeping arms outside)
-    const rCenter = rStart * Math.pow(rEnd / rStart, Math.pow(t, 0.92));
-    const halfW = THREE.MathUtils.lerp(widthStart, widthEnd, Math.pow(t, 0.85)) * 0.5;
-
-    const cosA = Math.cos(angle);
-    const sinA = Math.sin(angle);
-    const yBase = yOffset + Math.sin(t * Math.PI * 2.5 + startAngle) * yWaveAmp * t;
-
-    // Fade tips cleanly by tapering width at both ends
-    const tipFade = Math.sin(Math.min(1, t * 7.0) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - t) * 5.0) * Math.PI * 0.5);
-    const hw = halfW * (0.2 + 0.8 * tipFade);
-
-    const r0 = Math.max(3.8, rCenter - hw);
-    const r1 = rCenter + hw;
-
-    positions.push(r0 * cosA, yBase, r0 * sinA);
-    uvs.push(t, 1);
-    radialNorms.push(t);
-
-    positions.push(r1 * cosA, yBase + 0.08 * t, r1 * sinA);
-    uvs.push(t, 0);
-    radialNorms.push(t);
-  }
-
-  for (let i = 0; i < segments; i++) {
-    const a = i * 2;
-    const b = i * 2 + 1;
-    const c = (i + 1) * 2;
-    const d = (i + 1) * 2 + 1;
-    indices.push(a, c, b);
-    indices.push(b, c, d);
-  }
-
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geom.setAttribute('aRadialNorm', new THREE.Float32BufferAttribute(radialNorms, 1));
-  geom.setIndex(indices);
-  return geom;
+function smoothstepJS(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
 }
 
 /**
- * Builds crisp floating 3D equation billboard clusters orbiting along the accretion plane.
+ * Floating 3D Equation Sprites that continuously spiral INWARD into the black hole along tidal streams,
+ * accelerating, heating up, and stretching/shattering as the camera gets closer!
  */
-function buildFloatingEquationSprites(spriteAtlas, sharedUniforms) {
+function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
   const rng = createRng(8844);
-  const count = 210;
+  const count = 230;
   const baseQuad = new THREE.PlaneGeometry(1, 0.42);
   const geom = new THREE.InstancedBufferGeometry();
   geom.index = baseQuad.index;
   geom.attributes.position = baseQuad.attributes.position;
   geom.attributes.uv = baseQuad.attributes.uv;
 
-  const orbitData = new Float32Array(count * 4); // radius, baseAngle, angularSpeed, yHeight
-  const spriteMeta = new Float32Array(count * 4); // tileCol, tileRow, scale, opacity
+  // phase (0..1 along infall lifecycle), baseAngle, infallRate, ySpread
+  const streamData = new Float32Array(count * 4);
+  // tileCol, tileRow, scale, opacity
+  const spriteMeta = new Float32Array(count * 4);
 
   for (let i = 0; i < count; i++) {
-    // Cluster sprites more heavily along spiral arms & inner-mid disk
-    const u = rng();
-    const radius = 5.6 + Math.pow(u, 1.15) * 16.8;
-    const arm = Math.floor(rng() * 3);
-    const spiralBias = (arm / 3) * Math.PI * 2 + Math.log(radius / 5.0) * 1.9;
-    const angle = spiralBias + (rng() - 0.5) * 1.25;
+    const phase = rng();
+    const arm = Math.floor(rng() * 4);
+    const baseAngle = (arm / 4) * Math.PI * 2 + (rng() - 0.5) * 0.72;
+    const infallRate = 0.032 + rng() * 0.028;
+    const ySpread = (rng() - 0.5) * 1.9;
 
-    // Keplerian orbital speed
-    const angSpeed = 0.24 / Math.pow(radius * 0.22, 0.72);
-    const yHeight = (rng() - 0.5) * (0.35 + (radius / 22.0) * 1.4);
-
-    orbitData[i * 4] = radius;
-    orbitData[i * 4 + 1] = angle;
-    orbitData[i * 4 + 2] = angSpeed;
-    orbitData[i * 4 + 3] = yHeight;
+    streamData[i * 4] = phase;
+    streamData[i * 4 + 1] = baseAngle;
+    streamData[i * 4 + 2] = infallRate;
+    streamData[i * 4 + 3] = ySpread;
 
     const tileIdx = Math.floor(rng() * (spriteAtlas.cols * spriteAtlas.rows));
     const col = tileIdx % spriteAtlas.cols;
     const row = Math.floor(tileIdx / spriteAtlas.cols);
 
-    const scale = (0.75 + rng() * 1.45) * (0.65 + (radius / 20.0) * 0.75);
-    const opacity = 0.34 + rng() * 0.62;
+    const scale = 0.72 + rng() * 1.48;
+    const opacity = 0.38 + rng() * 0.6;
 
     spriteMeta[i * 4] = col;
     spriteMeta[i * 4 + 1] = row;
@@ -269,7 +370,7 @@ function buildFloatingEquationSprites(spriteAtlas, sharedUniforms) {
     spriteMeta[i * 4 + 3] = opacity;
   }
 
-  geom.setAttribute('aOrbit', new THREE.InstancedBufferAttribute(orbitData, 4));
+  geom.setAttribute('aStream', new THREE.InstancedBufferAttribute(streamData, 4));
   geom.setAttribute('aMeta', new THREE.InstancedBufferAttribute(spriteMeta, 4));
   geom.instanceCount = count;
 
@@ -280,41 +381,63 @@ function buildFloatingEquationSprites(spriteAtlas, sharedUniforms) {
       uTime: sharedUniforms.uTime,
       uSpeed: sharedUniforms.uSpeed,
       uBhPos: sharedUniforms.uBhPos,
-      uShadowRadius: sharedUniforms.uShadowRadius
+      uShadowRadius: sharedUniforms.uShadowRadius,
+      uProximity: sharedUniforms.uProximity,
+      uShatter: sharedUniforms.uShatter
     },
     vertexShader: /* glsl */ `
-      attribute vec4 aOrbit;
+      attribute vec4 aStream;
       attribute vec4 aMeta;
 
       uniform float uTime;
       uniform float uSpeed;
       uniform vec2 uGrid;
+      uniform float uProximity;
+      uniform float uShatter;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
       varying float vOpacity;
-      varying float vRadius;
+      varying float vLife;
 
       void main() {
-        float r = aOrbit.x;
-        float angle = aOrbit.y - uTime * uSpeed * aOrbit.z;
-        float y = aOrbit.w + sin(uTime * 0.6 + aOrbit.y * 2.0) * 0.08;
+        // Life progresses from 1.0 (far outer space) -> 0.0 (swallowed by black hole!)
+        float life = 1.0 - fract(aStream.x + uTime * uSpeed * aStream.z);
+        vLife = life;
 
-        vec3 localCenter = vec3(r * cos(angle), y, r * sin(angle));
+        // Exponential spiral plunge into the singularity
+        float r = 3.2 * pow(27.0 / 3.2, pow(life, 1.15));
+        float spiralAngle = aStream.y + life * 7.8;
+
+        // Funnel vertically into y = 0 as it approaches the event horizon
+        float y = aStream.w * smoothstep(0.0, 0.45, life) + sin(uTime * 0.8 + aStream.y * 3.0) * 0.08 * life;
+
+        vec3 localCenter = vec3(r * sin(spiralAngle), y, r * cos(spiralAngle));
+
+        // Tidal jitter & spaghettification stretch when camera approaches
+        float tearAmt = pow(uProximity, 1.5) * uShatter;
+        if (tearAmt > 0.001) {
+          float shake = sin(uTime * 22.0 + aStream.x * 120.0);
+          localCenter.y += shake * 0.35 * tearAmt;
+        }
+
         vec4 worldCenter = modelMatrix * vec4(localCenter, 1.0);
-
-        // Camera-facing billboard offset in view space
         vec4 viewCenter = viewMatrix * worldCenter;
-        float scale = aMeta.z;
-        viewCenter.xy += position.xy * scale;
+
+        // Scale down gently right as it plunges into the horizon; stretch slightly under tidal shear
+        float sizeScale = aMeta.z * (0.45 + 0.65 * life);
+        vec2 quadOffset = position.xy * sizeScale;
+        quadOffset.x *= (1.0 + 0.65 * tearAmt);
+        quadOffset.y *= (1.0 - 0.25 * tearAmt);
+        viewCenter.xy += quadOffset;
 
         vWorldPos = worldCenter.xyz;
-        vRadius = r;
-        vOpacity = aMeta.w;
 
-        // Compute sub-rect UV inside sprite atlas
+        // Fade cleanly in from deep space & out inside photon ring
+        float lifeFade = smoothstep(0.0, 0.09, life) * smoothstep(1.0, 0.85, life);
+        vOpacity = aMeta.w * lifeFade;
+
         vec2 cellSize = 1.0 / uGrid;
-        // Canvas row 0 is top -> flip Y for WebGL texture coords
         vec2 cellOrigin = vec2(aMeta.x * cellSize.x, 1.0 - (aMeta.y + 1.0) * cellSize.y);
         vUv = cellOrigin + uv * cellSize;
 
@@ -327,29 +450,40 @@ function buildFloatingEquationSprites(spriteAtlas, sharedUniforms) {
       uniform sampler2D uAtlas;
       uniform vec3 uBhPos;
       uniform float uShadowRadius;
+      uniform float uProximity;
+      uniform float uShatter;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
       varying float vOpacity;
-      varying float vRadius;
+      varying float vLife;
 
-      ${BH_OCCLUSION_GLSL}
+      ${SHARED_GLSL}
 
       void main() {
-        vec4 tex = texture2D(uAtlas, vUv);
+        vec2 uv = vUv;
+        float tearAmt = pow(uProximity, 1.5) * uShatter;
+        if (tearAmt > 0.01) {
+          // Micro-fragment slices on close-up formulas
+          float slice = floor(uv.y * 28.0);
+          float shift = (fract(sin(slice * 91.7) * 43758.5) - 0.5) * 0.018 * tearAmt;
+          uv.x += shift;
+        }
+
+        vec4 tex = texture2D(uAtlas, uv);
         if (tex.a < 0.02) discard;
 
         float camDist = length(vWorldPos - cameraPosition);
-        float nearFade = smoothstep(2.2, 6.0, camDist);
+        float nearFade = smoothstep(1.4, 4.2, camDist);
         float bhMask = computeBhOcclusion(vWorldPos, cameraPosition, uBhPos, uShadowRadius);
 
-        float heat = exp(-max(0.0, vRadius - 5.5) * 0.16);
-        vec3 col = mix(vec3(0.93, 0.80, 0.56), vec3(1.0, 0.97, 0.90), heat);
+        float heat = exp(-vLife * 3.8);
+        vec3 col = mix(vec3(0.92, 0.77, 0.50), vec3(1.0, 0.97, 0.90), heat);
 
         float alpha = tex.a * vOpacity * nearFade * bhMask;
         if (alpha < 0.004) discard;
 
-        gl_FragColor = vec4(col * tex.rgb * alpha * 1.25, alpha);
+        gl_FragColor = vec4(col * tex.rgb * alpha * (1.15 + 0.45 * heat), alpha);
       }
     `,
     transparent: true,
@@ -359,16 +493,16 @@ function buildFloatingEquationSprites(spriteAtlas, sharedUniforms) {
 
   const mesh = new THREE.Mesh(geom, material);
   mesh.frustumCulled = false;
-  mesh.renderOrder = 2;
+  mesh.renderOrder = 3;
   return mesh;
 }
 
 export function createEquationDiskSystem(textures) {
   // Root container tilted diagonally (~22 deg) matching the Gargantua orientation
   const rootGroup = new THREE.Group();
-  rootGroup.rotation.z = 0.39; // ~22.3 deg bottom-left to top-right diagonal tilt
+  rootGroup.rotation.z = 0.39;
 
-  // Inner/mid group tracks black hole core tightly; outer hero group follows with slight parallax lag
+  // Inner streams track the dragged black hole core tightly; outer hero streams have elastic parallax lag
   const innerGroup = new THREE.Group();
   const outerHeroGroup = new THREE.Group();
   rootGroup.add(innerGroup);
@@ -378,31 +512,35 @@ export function createEquationDiskSystem(textures) {
     uTime: { value: 0 },
     uSpeed: { value: 1.0 },
     uBhPos: { value: new THREE.Vector3(0, 0, 0) },
-    uShadowRadius: { value: 1.18 * 2.58 } // matches Schwarzschild b_crit = 2.598 * uRs
+    uShadowRadius: { value: 1.18 * 2.58 },
+    uProximity: { value: 0.0 },
+    uShatter: { value: 1.0 }
   };
 
-  function makeRibbonMaterial(tex, {
-    scrollSpeed,
-    repeatU,
+  function makeStreamMaterial(tex, {
+    infallSpeed,
+    texScaleU,
     opacity,
-    borderGlow = 0.0,
-    tint = new THREE.Color('#e2be82')
+    borderGlow = 0.25,
+    tint = new THREE.Color('#dfc088')
   }) {
     return new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: tex },
         uTime: sharedUniforms.uTime,
         uSpeed: sharedUniforms.uSpeed,
-        uScrollSpeed: { value: scrollSpeed },
-        uRepeatU: { value: repeatU },
+        uInfallSpeed: { value: infallSpeed },
+        uTexScaleU: { value: texScaleU },
         uOpacity: { value: opacity },
         uBorderGlow: { value: borderGlow },
+        uProximity: sharedUniforms.uProximity,
+        uShatter: sharedUniforms.uShatter,
         uTint: { value: tint },
         uBhPos: sharedUniforms.uBhPos,
         uShadowRadius: sharedUniforms.uShadowRadius
       },
-      vertexShader: ribbonVertexShader,
-      fragmentShader: ribbonFragmentShader,
+      vertexShader: streamVertexShader,
+      fragmentShader: streamFragmentShader,
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -410,123 +548,152 @@ export function createEquationDiskSystem(textures) {
     });
   }
 
-  // 1. Sweeping Giant Foreground Hero Ribbon (passes gracefully across bottom-right foreground!)
-  const heroGeom = buildAnnularRibbonGeometry({
-    rInner: 18.8,
-    rOuter: 25.4,
-    segments: 260,
-    rings: 8,
-    yOffset: -0.55,
-    yTilt: 0.42,
-    waveAmp: 0.18,
-    waveFreq: 2
-  });
-  const heroMesh = new THREE.Mesh(
-    heroGeom,
-    makeRibbonMaterial(textures.heroRibbon, {
-      scrollSpeed: 0.020,
-      repeatU: 4.5,
-      opacity: 0.88,
-      borderGlow: 0.46,
-      tint: new THREE.Color('#efd39c')
-    })
-  );
-  heroMesh.renderOrder = 3;
-  outerHeroGroup.add(heroMesh);
-
-  // Subtle companion thin outer orbital track just inside hero ribbon
-  const outerTrackGeom = buildAnnularRibbonGeometry({
-    rInner: 15.2,
-    rOuter: 17.8,
-    segments: 200,
-    rings: 4,
-    yOffset: 0.08,
-    yTilt: -0.15,
-    waveAmp: 0.12,
-    waveFreq: 3
-  });
-  const outerTrackMesh = new THREE.Mesh(
-    outerTrackGeom,
-    makeRibbonMaterial(textures.denseTapestry, {
-      scrollSpeed: 0.030,
-      repeatU: 3.0,
-      opacity: 0.34,
-      borderGlow: 0.18,
-      tint: new THREE.Color('#bd9458')
-    })
-  );
-  outerTrackMesh.renderOrder = 2;
-  outerHeroGroup.add(outerTrackMesh);
-
-  // 2. Four Layered Logarithmic Spiral Ribbon Sheets (dramatic vortex in top-down & edge-on views!)
-  const spiralConfigs = [
-    { startAngle: 0.0, turns: 1.42, rStart: 3.9, rEnd: 24.0, widthStart: 1.8, widthEnd: 6.8, yOffset: 0.02, yWaveAmp: 0.24, opacity: 0.46, speed: 0.052, repeatU: 3.0 },
-    { startAngle: Math.PI * 0.52, turns: 1.38, rStart: 4.1, rEnd: 22.4, widthStart: 1.7, widthEnd: 5.9, yOffset: -0.10, yWaveAmp: 0.28, opacity: 0.40, speed: 0.046, repeatU: 2.8 },
-    { startAngle: Math.PI * 1.05, turns: 1.45, rStart: 3.8, rEnd: 24.6, widthStart: 1.8, widthEnd: 6.4, yOffset: 0.12, yWaveAmp: 0.22, opacity: 0.42, speed: 0.050, repeatU: 3.2 },
-    { startAngle: Math.PI * 1.56, turns: 1.32, rStart: 4.2, rEnd: 21.0, widthStart: 1.6, widthEnd: 5.2, yOffset: -0.05, yWaveAmp: 0.26, opacity: 0.35, speed: 0.058, repeatU: 2.6 }
+  // ============================================================================
+  // 1. TWO PRIMARY HERO INFALLING TIDAL STREAMS (bold wide sweeping ribbons sucked into the core!)
+  //    One sweeps right across the bottom-right foreground in Edge View, then spirals straight INTO the black hole!
+  // ============================================================================
+  const heroStreams = [
+    {
+      startAngle: -1.15,
+      turns: 1.24,
+      rStart: 2.75,
+      rEnd: 33.5,
+      widthStart: 1.45,
+      widthEnd: 7.8,
+      yOuter: -0.6,
+      yArcAmp: 0.55,
+      bankAngle: 0.14,
+      spiralPower: 1.05,
+      tex: textures.heroRibbon,
+      infallSpeed: 0.14,
+      texScaleU: 0.42,
+      opacity: 0.90,
+      borderGlow: 0.48,
+      tint: new THREE.Color('#f0d49c'),
+      targetGroup: outerHeroGroup,
+      rotSpeed: 0.016
+    },
+    {
+      startAngle: -1.15 + Math.PI,
+      turns: 1.26,
+      rStart: 2.75,
+      rEnd: 32.5,
+      widthStart: 1.45,
+      widthEnd: 7.5,
+      yOuter: 0.55,
+      yArcAmp: 0.50,
+      bankAngle: -0.14,
+      spiralPower: 1.06,
+      tex: textures.heroRibbon,
+      infallSpeed: 0.135,
+      texScaleU: 0.42,
+      opacity: 0.82,
+      borderGlow: 0.40,
+      tint: new THREE.Color('#e8c78a'),
+      targetGroup: innerGroup,
+      rotSpeed: 0.016
+    }
   ];
 
-  const spiralMeshes = [];
-  for (const cfg of spiralConfigs) {
-    const geom = buildSpiralRibbonGeometry(cfg);
-    const mesh = new THREE.Mesh(
-      geom,
-      makeRibbonMaterial(textures.denseTapestry, {
-        scrollSpeed: cfg.speed,
-        repeatU: cfg.repeatU,
-        opacity: cfg.opacity,
-        borderGlow: 0.10,
-        tint: new THREE.Color('#cfa566')
-      })
-    );
-    mesh.renderOrder = 2;
-    innerGroup.add(mesh);
-    spiralMeshes.push({ mesh, rotSpeed: cfg.speed * 0.45 });
+  // ============================================================================
+  // 2. FOUR LAYERED SPIRAL ACCRETION SHEETS (creating the dramatic swirling funnel seen in Top View!)
+  //    Clean dark starry space remains visible between the sweeping spiral arms!
+  // ============================================================================
+  const spiralSheets = [
+    {
+      startAngle: -0.78,
+      turns: 1.38,
+      rStart: 2.85,
+      rEnd: 30.5,
+      widthStart: 1.5,
+      widthEnd: 7.2,
+      yOuter: 0.32,
+      yArcAmp: 0.62,
+      bankAngle: 0.10,
+      spiralPower: 1.04,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.16,
+      texScaleU: 0.50,
+      opacity: 0.62,
+      borderGlow: 0.22,
+      tint: new THREE.Color('#d9b474'),
+      targetGroup: innerGroup,
+      rotSpeed: 0.020
+    },
+    {
+      startAngle: -0.78 + Math.PI,
+      turns: 1.40,
+      rStart: 2.85,
+      rEnd: 29.8,
+      widthStart: 1.5,
+      widthEnd: 6.9,
+      yOuter: -0.35,
+      yArcAmp: 0.58,
+      bankAngle: -0.10,
+      spiralPower: 1.04,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.155,
+      texScaleU: 0.50,
+      opacity: 0.58,
+      borderGlow: 0.20,
+      tint: new THREE.Color('#d2ab6a'),
+      targetGroup: innerGroup,
+      rotSpeed: 0.020
+    },
+    // Narrower fast-infall outer filament streams weaving in from far space
+    {
+      startAngle: 0.25,
+      turns: 1.52,
+      rStart: 2.65,
+      rEnd: 36.0,
+      widthStart: 0.85,
+      widthEnd: 3.4,
+      yOuter: -0.9,
+      yArcAmp: 0.72,
+      bankAngle: 0.18,
+      spiralPower: 1.12,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.21,
+      texScaleU: 0.62,
+      opacity: 0.48,
+      borderGlow: 0.26,
+      tint: new THREE.Color('#e2c086'),
+      targetGroup: outerHeroGroup,
+      rotSpeed: 0.024
+    },
+    {
+      startAngle: 0.25 + Math.PI,
+      turns: 1.50,
+      rStart: 2.65,
+      rEnd: 35.0,
+      widthStart: 0.85,
+      widthEnd: 3.2,
+      yOuter: 0.85,
+      yArcAmp: 0.68,
+      bankAngle: -0.18,
+      spiralPower: 1.12,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.205,
+      texScaleU: 0.62,
+      opacity: 0.44,
+      borderGlow: 0.24,
+      tint: new THREE.Color('#cba160'),
+      targetGroup: innerGroup,
+      rotSpeed: 0.024
+    }
+  ];
+
+  const animatedStreams = [];
+  for (const cfg of [...heroStreams, ...spiralSheets]) {
+    const geom = buildInfallingSpiralStreamGeometry(cfg);
+    const mesh = new THREE.Mesh(geom, makeStreamMaterial(cfg.tex, cfg));
+    mesh.renderOrder = cfg.targetGroup === outerHeroGroup ? 3 : 2;
+    cfg.targetGroup.add(mesh);
+    animatedStreams.push({ mesh, rotSpeed: cfg.rotSpeed });
   }
 
-  // 3. Mid-Disk Continuous Annular Equation Bands (bridges raymarched inner core to outer ribbons)
-  const midBand1 = new THREE.Mesh(
-    buildAnnularRibbonGeometry({ rInner: 4.6, rOuter: 10.6, segments: 180, rings: 5, yOffset: 0.0, waveAmp: 0.06, waveFreq: 2 }),
-    makeRibbonMaterial(textures.denseTapestry, {
-      scrollSpeed: 0.072,
-      repeatU: 2.0,
-      opacity: 0.48,
-      borderGlow: 0.0,
-      tint: new THREE.Color('#e2c187')
-    })
-  );
-  midBand1.renderOrder = 2;
-  innerGroup.add(midBand1);
-
-  const midBand2 = new THREE.Mesh(
-    buildAnnularRibbonGeometry({ rInner: 9.8, rOuter: 15.6, segments: 200, rings: 5, yOffset: -0.14, yTilt: 0.18, waveAmp: 0.12, waveFreq: 3 }),
-    makeRibbonMaterial(textures.denseTapestry, {
-      scrollSpeed: 0.042,
-      repeatU: 3.0,
-      opacity: 0.38,
-      borderGlow: 0.08,
-      tint: new THREE.Color('#c49a5c')
-    })
-  );
-  midBand2.renderOrder = 2;
-  innerGroup.add(midBand2);
-
-  // Far whisper-faint outer halo band for grand top-down framing
-  const farBand = new THREE.Mesh(
-    buildAnnularRibbonGeometry({ rInner: 24.5, rOuter: 31.5, segments: 200, rings: 4, yOffset: 0.25, waveAmp: 0.35, waveFreq: 2 }),
-    makeRibbonMaterial(textures.denseTapestry, {
-      scrollSpeed: 0.015,
-      repeatU: 5.0,
-      opacity: 0.24,
-      borderGlow: 0.08,
-      tint: new THREE.Color('#9e7c4c')
-    })
-  );
-  farBand.renderOrder = 2;
-  outerHeroGroup.add(farBand);
-
-  // 4. Crisp Floating 3D Equation Sprites
-  const sprites = buildFloatingEquationSprites(textures.spriteAtlas, sharedUniforms);
+  // 3. Infalling 3D Floating Equation Sprites spiraling continuously into the black hole
+  const sprites = buildInfallingEquationSprites(textures.spriteAtlas, sharedUniforms);
   innerGroup.add(sprites);
 
   return {
@@ -534,22 +701,23 @@ export function createEquationDiskSystem(textures) {
     innerGroup,
     outerHeroGroup,
     sharedUniforms,
-    update(dt, elapsed, speed, bhPos) {
+    update(dt, elapsed, speed, bhPos, proximity, shatterIntensity) {
       sharedUniforms.uTime.value = elapsed;
       sharedUniforms.uSpeed.value = speed;
       sharedUniforms.uBhPos.value.copy(bhPos);
+      sharedUniforms.uProximity.value = proximity;
+      sharedUniforms.uShatter.value = shatterIntensity;
 
-      // Gentle physical rotation of spiral arms for organic swirling motion
-      for (const s of spiralMeshes) {
-        s.mesh.rotation.y -= dt * speed * s.rotSpeed;
+      // Gentle slow precession of the tidal spiral arms while equations race inward along them
+      for (const s of animatedStreams) {
+        s.mesh.rotation.y += dt * speed * s.rotSpeed;
       }
 
-      // Inner disk follows the dragged black hole core tightly; outer hero band follows gently
-      // (recreating the exhilarating elastic gravitational drag seen in the reference video!)
+      // Inner streams follow core tightly; outer sweeping streams lag elastically
       const invRootQuat = rootGroup.quaternion.clone().invert();
       const localBhOffset = bhPos.clone().applyQuaternion(invRootQuat);
       innerGroup.position.copy(localBhOffset);
-      outerHeroGroup.position.copy(localBhOffset).multiplyScalar(0.22);
+      outerHeroGroup.position.copy(localBhOffset).multiplyScalar(0.28);
     }
   };
 }

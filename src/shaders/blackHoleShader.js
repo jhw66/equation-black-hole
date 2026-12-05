@@ -72,32 +72,38 @@ const fragmentShader = /* glsl */ `
 
     float angle = atan(hitPos.x, hitPos.z);
 
-    // Keplerian differential rotation (right-to-left in foreground)
-    float omega = 0.50 / pow(max(r * 0.42, 0.6), 0.72);
-    float rotAngle = angle + uTime * uSpeed * omega;
+    // Spiral inward infall streamlines: equations & plasma physically spiral INTO the event horizon!
+    float omega = 0.46 / pow(max(r * 0.42, 0.6), 0.72);
+    float infallLog = log(max(r, 1.0)) * 2.55;
+    float rotAngle = angle + infallLog + uTime * uSpeed * omega;
 
-    // Primary equation layer mapped right-side-up & left-to-right
+    // Continuous radial infall advection (v moves inward toward the photon ring over time)
+    float radialFlow1 = fract(normR * 1.10 + uTime * uSpeed * 0.16);
     float u1 = fract(rotAngle / TWO_PI * 2.0);
-    float v1 = clamp(1.0 - normR * 1.05, 0.02, 0.98);
+    float v1 = clamp(1.0 - radialFlow1, 0.02, 0.98);
     vec4 eq1 = texture2D(uInnerDiskTex, vec2(u1, v1));
 
-    // Secondary spiral-twisted golden filament layer
-    float spiralAngle = angle + log(max(r, 1.0)) * 2.3 + uTime * uSpeed * omega * 1.15;
+    // Secondary tighter logarithmic spiral infall layer
+    float spiralAngle = angle + log(max(r, 1.0)) * 3.8 + uTime * uSpeed * omega * 1.2;
+    float radialFlow2 = fract(normR * 0.85 + uTime * uSpeed * 0.22 + 0.37);
     float u2 = fract(spiralAngle / TWO_PI * 3.0);
-    float v2 = clamp(1.0 - (normR * 0.82 + 0.06), 0.02, 0.98);
+    float v2 = clamp(1.0 - radialFlow2, 0.02, 0.98);
     vec4 eq2 = texture2D(uInnerDiskTex, vec2(u2, v2));
 
-    // Smooth silky radial plasma striations (no harsh aliasing ridges)
-    float n1 = fbm(vec2(rotAngle * 1.6, r * 1.45 - uTime * uSpeed * 0.12));
-    float n2 = fbm(vec2(rotAngle * 3.2 + 4.1, r * 2.8));
-    float silkyStreaks = 0.45 + 0.55 * (n1 * 0.65 + n2 * 0.35);
+    // Smooth silky spiraling plasma filaments pouring inward
+    float n1 = fbm(vec2(rotAngle * 1.4, r * 1.35 + uTime * uSpeed * 0.45));
+    float n2 = fbm(vec2(spiralAngle * 2.4 + 4.1, r * 2.2 + uTime * uSpeed * 0.65));
+    float silkyStreaks = 0.42 + 0.58 * (n1 * 0.62 + n2 * 0.38);
+
+    // Dual-arm tidal density modulation matching the two bold infalling spiral streams in top view!
+    float spiralArmWave = 0.68 + 0.32 * cos(2.0 * (angle + infallLog * 0.92) + uTime * uSpeed * 0.35);
 
     // Concentrated hot golden-white rim right near inner ISCO, quickly falling off
-    float innerRimGlow = exp(-normR * 8.5) * (0.58 + 0.36 * silkyStreaks);
-    float midPlasma = exp(-normR * 3.4) * 0.16 * silkyStreaks;
+    float innerRimGlow = exp(-normR * 8.2) * (0.58 + 0.36 * silkyStreaks);
+    float midPlasma = exp(-normR * 3.2) * 0.17 * silkyStreaks * spiralArmWave;
 
-    float eqSignal = eq1.a * 0.92 + eq2.a * 0.42 * (1.0 - normR * 0.45);
-    float density = (eqSignal * (0.68 + 0.48 * exp(-normR * 3.5)) + innerRimGlow + midPlasma) * innerFade * outerFade;
+    float eqSignal = (eq1.a * 0.90 + eq2.a * 0.44 * (1.0 - normR * 0.45)) * (0.55 + 0.45 * spiralArmWave);
+    float density = (eqSignal * (0.68 + 0.50 * exp(-normR * 3.4)) + innerRimGlow + midPlasma) * innerFade * outerFade;
 
     // Rich champagne-gold & warm ivory-white Interstellar palette
     vec3 colHot = vec3(1.00, 0.96, 0.87);   // incandescent warm-white near ISCO

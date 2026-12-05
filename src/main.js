@@ -6,6 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 import { generateAllEquationTextures } from './equations/textures.js';
 import { createBlackHoleCore } from './shaders/blackHoleShader.js';
+import { createShatterPass } from './shaders/shatterPass.js';
 import { createStarfield } from './scene/starfield.js';
 import { createEquationDiskSystem } from './scene/equationDisk.js';
 
@@ -26,14 +27,15 @@ renderer.toneMappingExposure = 0.98;
 
 const scene = new THREE.Scene();
 
+const BASE_FOV = 48;
 const camera = new THREE.PerspectiveCamera(
-  48,
+  BASE_FOV,
   window.innerWidth / window.innerHeight,
   0.1,
   600
 );
 
-// Post-processing pipeline (velvety Interstellar-style photon bloom)
+// Post-processing pipeline: Render -> Tight Photon Bloom -> Proximity Spacetime Shatter -> Output
 const composer = new EffectComposer(renderer);
 const renderPass = new RenderPass(scene, camera);
 composer.addPass(renderPass);
@@ -45,6 +47,10 @@ const bloomPass = new UnrealBloomPass(
   0.82  // high threshold so only incandescent photon ring & hot highlights glow
 );
 composer.addPass(bloomPass);
+
+const shatterPass = createShatterPass();
+shatterPass.uniforms.uAspect.value = window.innerWidth / window.innerHeight;
+composer.addPass(shatterPass);
 
 const outputPass = new OutputPass();
 composer.addPass(outputPass);
@@ -62,23 +68,27 @@ scene.add(starfield.points);
 const blackHole = createBlackHoleCore(textures.innerDisk);
 scene.add(blackHole.mesh);
 
-// 3. 3D Layered Equation Disk, Spiral Arms & Floating Sprites (renderOrder 2-3)
+// 3. 3D Infalling Tidal Spiral Equation Streams & Sprites (renderOrder 2-3)
 const equationDisk = createEquationDiskSystem(textures);
 scene.add(equationDisk.rootGroup);
 
 // ============================================================================
 // Camera Presets & Interactive Controls State
 // ============================================================================
+const MIN_ZOOM_DIST = 7.4;
+const MAX_ZOOM_DIST = 46.0;
+const SHATTER_START_DIST = 21.5; // shattering begins gently below 21.5 units, peaks near ~8 units
+
 const PRESETS = {
   edge: {
     azimuth: 0.08,
-    elevation: 0.24, // ~14 deg above tilted disk plane -> crisp dark shadow + sweeping foreground hero ribbon
+    elevation: 0.24, // ~14 deg above tilted disk plane -> crisp dark shadow + sweeping foreground infall stream
     distance: 27.2,
     lookOffset: new THREE.Vector3(1.15, -0.35, 0)
   },
   top: {
     azimuth: 0.35,
-    elevation: 1.24, // ~71 deg steep overhead spiral vortex (matches frame_09)
+    elevation: 1.24, // ~71 deg steep overhead spiral infall vortex
     distance: 28.5,
     lookOffset: new THREE.Vector3(0, 0, 0)
   }
@@ -105,6 +115,8 @@ const state = {
   // Simulation parameters
   speed: 1.0,
   lensing: 1.0,
+  shatter: 1.0,
+  proximity: 0.0, // computed smoothly from camera distance to black hole
   paused: false,
   simTime: 0
 };
@@ -112,10 +124,10 @@ const state = {
 // ============================================================================
 // Pointer Interaction: Orbit Camera + Grab-and-Drag Black Hole Core + Zoom
 // ============================================================================
-let dragMode = 'none'; // 'none' | 'orbit' | 'core'
+let dragMode = 'none'; // 'none' | 'orbit' | 'core' | 'pinch'
 let lastX = 0;
 let lastY = 0;
-let activePointers = new Map();
+const activePointers = new Map();
 let lastPinchDist = 0;
 
 function getBhScreenPos() {
@@ -123,6 +135,8 @@ function getBhScreenPos() {
   return {
     x: (projected.x * 0.5 + 0.5) * window.innerWidth,
     y: (-projected.y * 0.5 + 0.5) * window.innerHeight,
+    uvX: projected.x * 0.5 + 0.5,
+    uvY: projected.y * 0.5 + 0.5,
     z: projected.z
   };
 }
@@ -130,12 +144,11 @@ function getBhScreenPos() {
 function isPointerOverCore(clientX, clientY) {
   const center = getBhScreenPos();
   if (center.z > 1) return false;
-  // Approximate apparent pixel radius of the event horizon shadow
   const distToCam = camera.position.distanceTo(state.bhPos);
   const shadowWorldR = blackHole.uniforms.uRs.value * 2.65;
   const vFovRad = THREE.MathUtils.degToRad(camera.fov);
   const worldHeightAtBh = 2 * Math.tan(vFovRad * 0.5) * Math.max(1, distToCam);
-  const pixelRadius = (shadowWorldR / worldHeightAtBh) * window.innerHeight * 1.18;
+  const pixelRadius = (shadowWorldR / worldHeightAtBh) * window.innerHeight * 1.15;
   const dx = clientX - center.x;
   const dy = clientY - center.y;
   return dx * dx + dy * dy <= pixelRadius * pixelRadius;
@@ -177,7 +190,11 @@ canvas.addEventListener('pointermove', (e) => {
     const pts = [...activePointers.values()];
     const pinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
     const delta = lastPinchDist - pinchDist;
-    state.targetDistance = THREE.MathUtils.clamp(state.targetDistance + delta * 0.06, 12.5, 45);
+    state.targetDistance = THREE.MathUtils.clamp(
+      state.targetDistance + delta * 0.055,
+      MIN_ZOOM_DIST,
+      MAX_ZOOM_DIST
+    );
     lastPinchDist = pinchDist;
     return;
   }
@@ -201,7 +218,6 @@ canvas.addEventListener('pointermove', (e) => {
     lastX = e.clientX;
     lastY = e.clientY;
 
-    // Move black hole parallel to camera view plane
     const distToCam = camera.position.distanceTo(state.bhPos);
     const vFovRad = THREE.MathUtils.degToRad(camera.fov);
     const worldPerPx = (2 * Math.tan(vFovRad * 0.5) * distToCam) / window.innerHeight;
@@ -212,12 +228,10 @@ canvas.addEventListener('pointermove', (e) => {
     state.targetBhPos.addScaledVector(camRight, dx * worldPerPx);
     state.targetBhPos.addScaledVector(camUp, -dy * worldPerPx);
 
-    // Clamp max drag excursion so the black hole stays framed
     if (state.targetBhPos.length() > 10.5) {
       state.targetBhPos.setLength(10.5);
     }
   } else {
-    // Update hover cursor hint when hovering over the event horizon
     if (isPointerOverCore(e.clientX, e.clientY)) {
       canvas.classList.add('cursor-grab');
     } else {
@@ -230,7 +244,6 @@ function endPointer(e) {
   activePointers.delete(e.pointerId);
   if (activePointers.size === 0) {
     if (dragMode === 'core') {
-      // Smooth elastic spring return to center after dragging core (matches reference video)
       state.targetBhPos.set(0, 0, 0);
     }
     dragMode = 'none';
@@ -246,10 +259,12 @@ canvas.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
+    // Smooth logarithmic-feel zoom so approaching close to the event horizon is finely controllable
+    const zoomStep = e.deltaY * (0.006 + 0.00045 * state.targetDistance);
     state.targetDistance = THREE.MathUtils.clamp(
-      state.targetDistance + e.deltaY * 0.015,
-      12.5,
-      46.0
+      state.targetDistance + zoomStep,
+      MIN_ZOOM_DIST,
+      MAX_ZOOM_DIST
     );
   },
   { passive: false }
@@ -267,10 +282,13 @@ const btnReset = document.getElementById('btn-reset');
 const sliderSpeed = document.getElementById('slider-speed');
 const sliderLensing = document.getElementById('slider-lensing');
 const sliderBloom = document.getElementById('slider-bloom');
+const sliderShatter = document.getElementById('slider-shatter');
 const valSpeed = document.getElementById('val-speed');
 const valLensing = document.getElementById('val-lensing');
 const valBloom = document.getElementById('val-bloom');
+const valShatter = document.getElementById('val-shatter');
 const telemetryAngles = document.getElementById('telemetry-angles');
+const telemetryTidal = document.getElementById('telemetry-tidal');
 
 function clearActivePresetHighlight() {
   btnEdge.classList.remove('active');
@@ -307,13 +325,16 @@ btnReset.addEventListener('click', () => {
   applyPreset('edge');
   state.speed = 1.0;
   state.lensing = 1.0;
+  state.shatter = 1.0;
   bloomPass.strength = 0.32;
   sliderSpeed.value = '1.0';
   sliderLensing.value = '1.0';
   sliderBloom.value = '0.32';
+  sliderShatter.value = '1.0';
   valSpeed.textContent = '1.00×';
   valLensing.textContent = '1.00';
   valBloom.textContent = '0.32';
+  valShatter.textContent = '1.00';
   if (state.paused) {
     state.paused = false;
     btnPause.textContent = 'PAUSE';
@@ -335,7 +356,11 @@ sliderBloom.addEventListener('input', (e) => {
   valBloom.textContent = bloomPass.strength.toFixed(2);
 });
 
-// Keyboard shortcuts (Space: pause, 1: Edge view, 2: Top view, R: Reset)
+sliderShatter.addEventListener('input', (e) => {
+  state.shatter = parseFloat(e.target.value);
+  valShatter.textContent = state.shatter.toFixed(2);
+});
+
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
     e.preventDefault();
@@ -360,6 +385,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(w, h);
   composer.setSize(w, h);
   bloomPass.setSize(w, h);
+  shatterPass.uniforms.uAspect.value = w / h;
   starfield.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
 });
 
@@ -372,6 +398,11 @@ const invDiskMat3 = new THREE.Matrix3();
 const diskQuatMat4 = new THREE.Matrix4();
 const targetLookAt = new THREE.Vector3();
 
+function smoothstep(edge0, edge1, x) {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 function updateCamera(dt) {
   const damp = 1.0 - Math.exp(-dt * 6.0);
   const coreDamp = 1.0 - Math.exp(-dt * (dragMode === 'core' ? 14.0 : 5.2));
@@ -382,6 +413,17 @@ function updateCamera(dt) {
   state.lookOffset.lerp(state.targetLookOffset, damp);
   state.bhPos.lerp(state.targetBhPos, coreDamp);
 
+  // Compute proximity intensity (0 = far/normal, 1 = plunging right into the tidal horizon!)
+  const prox = smoothstep(SHATTER_START_DIST, MIN_ZOOM_DIST + 0.6, state.distance);
+  state.proximity = prox;
+
+  // Dynamic relativistic FOV widening as camera plunges toward the singularity (48 deg -> 66 deg)
+  const targetFov = BASE_FOV + prox * prox * 18.0 * Math.min(state.shatter, 1.2);
+  if (Math.abs(camera.fov - targetFov) > 0.02) {
+    camera.fov = targetFov;
+    camera.updateProjectionMatrix();
+  }
+
   // Subtle ambient hover parallax
   const targetPx = dragMode === 'none' ? state.mouseNdc.x * 0.032 : 0;
   const targetPy = dragMode === 'none' ? state.mouseNdc.y * 0.024 : 0;
@@ -391,7 +433,7 @@ function updateCamera(dt) {
   const az = state.azimuth + state.parallax.x;
   const el = THREE.MathUtils.clamp(state.elevation + state.parallax.y, -1.42, 1.46);
 
-  // Compute camera position in disk-local spherical coordinates, then transform by disk tilt
+  // Camera position in disk-local spherical coordinates transformed by disk tilt
   const cosEl = Math.cos(el);
   const localCam = new THREE.Vector3(
     state.distance * cosEl * Math.sin(az),
@@ -400,15 +442,34 @@ function updateCamera(dt) {
   );
   localCam.applyQuaternion(equationDisk.rootGroup.quaternion);
 
+  // Center lookOffset smoothly toward black hole core when zooming in close
+  const closeCenterWeight = 1.0 - prox * 0.85;
+  targetLookAt.copy(state.lookOffset).multiplyScalar(closeCenterWeight);
+
+  // Visceral high-frequency tidal micro-tremor when plunging close to the black hole!
+  const tremorAmp = Math.pow(prox, 2.2) * 0.14 * state.shatter;
+  if (tremorAmp > 0.0005 && !state.paused) {
+    const t = state.simTime;
+    const shakeX = (Math.sin(t * 47.3) * 0.6 + Math.sin(t * 83.1) * 0.4) * tremorAmp;
+    const shakeY = (Math.cos(t * 53.7) * 0.6 + Math.sin(t * 97.4) * 0.4) * tremorAmp;
+    localCam.x += shakeX;
+    localCam.y += shakeY;
+    targetLookAt.x += shakeX * 0.45;
+    targetLookAt.y += shakeY * 0.45;
+  }
+
   camera.position.copy(localCam);
-  targetLookAt.copy(state.lookOffset);
   camera.lookAt(targetLookAt);
   camera.updateMatrixWorld();
 
-  // Update telemetry readout
+  // Update HUD telemetry readouts
   const thetaDeg = Math.round(THREE.MathUtils.radToDeg(state.elevation));
   const phiDeg = ((Math.round(THREE.MathUtils.radToDeg(state.azimuth)) % 360) + 360) % 360;
   telemetryAngles.textContent = `θ ${String(thetaDeg).padStart(2, '0')}° · φ ${String(phiDeg).padStart(3, '0')}°`;
+
+  const tidalPct = Math.round(prox * Math.min(state.shatter, 1.0) * 100);
+  telemetryTidal.textContent = `TIDAL SHEAR ${tidalPct}%`;
+  telemetryTidal.classList.toggle('critical', tidalPct >= 35);
 }
 
 function animate() {
@@ -425,8 +486,15 @@ function animate() {
   starfield.uniforms.uTime.value = state.simTime;
   starfield.points.rotation.y = state.simTime * 0.0025;
 
-  // Update 3D equation ribbons, spirals & sprites
-  equationDisk.update(dt, state.simTime, state.paused ? 0 : state.speed, state.bhPos);
+  // Update 3D infalling spiral equation streams & sprites (with proximity tidal shattering!)
+  equationDisk.update(
+    dt,
+    state.simTime,
+    state.paused ? 0 : state.speed,
+    state.bhPos,
+    state.proximity,
+    state.shatter
+  );
 
   // Sync raymarched Schwarzschild black hole uniforms with camera & disk tilt
   diskQuatMat4.makeRotationFromQuaternion(equationDisk.rootGroup.quaternion);
@@ -442,6 +510,13 @@ function animate() {
   bhU.uTime.value = state.simTime;
   bhU.uSpeed.value = state.speed;
   bhU.uLensing.value = state.lensing;
+
+  // Sync proximity spacetime shatter post-processing uniforms
+  const bhScreen = getBhScreenPos();
+  shatterPass.uniforms.uTime.value = state.simTime;
+  shatterPass.uniforms.uProximity.value = state.proximity;
+  shatterPass.uniforms.uShatter.value = state.shatter;
+  shatterPass.uniforms.uBhScreenPos.value.set(bhScreen.uvX, bhScreen.uvY);
 
   composer.render();
 }

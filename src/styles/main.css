@@ -257,6 +257,18 @@ input[type='range']::-moz-range-thumb {
   color: rgba(255, 238, 202, 0.65);
 }
 
+.telemetry-tidal {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: rgba(240, 196, 122, 0.42);
+  transition: color 0.25s ease, text-shadow 0.25s ease;
+}
+
+.telemetry-tidal.critical {
+  color: rgba(255, 224, 152, 0.96);
+  text-shadow: 0 0 12px rgba(255, 198, 108, 0.72);
+}
+
 @media (max-width: 640px) {
   .hud-top {
     top: 16px;

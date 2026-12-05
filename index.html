@@ -53,6 +53,14 @@
         <input id="slider-bloom" type="range" min="0" max="1.0" step="0.02" value="0.32" />
       </label>
 
+      <label class="control-row">
+        <div class="control-label">
+          <span>TIDAL SHATTER</span>
+          <span id="val-shatter" class="control-val">1.00</span>
+        </div>
+        <input id="slider-shatter" type="range" min="0" max="1.5" step="0.05" value="1.0" />
+      </label>
+
       <div class="drawer-footer">
         <button id="btn-reset" class="drawer-reset" type="button">RESET CAMERA</button>
       </div>
@@ -63,11 +71,12 @@
       <div class="hud-hints">
         <span>DRAG TO ORBIT</span>
         <span>GRAB CORE TO SHIFT</span>
-        <span>SCROLL TO ZOOM</span>
+        <span>ZOOM IN FOR TIDAL SHATTER</span>
       </div>
       <div class="hud-telemetry">
         <span class="telemetry-formula">r<sub>s</sub> = 2GM / c<sup>2</sup></span>
-        <span id="telemetry-angles">θ 12° · φ 05°</span>
+        <span id="telemetry-angles">θ 14° · φ 005°</span>
+        <span id="telemetry-tidal" class="telemetry-tidal">TIDAL SHEAR 0%</span>
       </div>
     </footer>
 
