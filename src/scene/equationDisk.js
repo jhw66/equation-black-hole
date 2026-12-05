@@ -82,10 +82,21 @@ const streamVertexShader = /* glsl */ `
   uniform float uWaveSpeed;
   uniform float uPhase;
 
+  // Interactive touch / swipe / click shockwave uniforms
+  uniform vec3 uRayOrigin;
+  uniform vec3 uRayDir;
+  uniform vec3 uPointerVel;
+  uniform float uHoverStrength;
+  uniform float uRibbonFocus;
+  uniform vec3 uClickPos;
+  uniform float uClickAge;
+
   varying vec2 vUv;
   varying float vStreamT;
   varying float vArcU;
   varying vec3 vWorldPos;
+  varying float vTouchField;
+  varying float vShockWave;
 
   float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -100,16 +111,18 @@ const streamVertexShader = /* glsl */ `
 
     vec3 pos = position;
 
-    // Live organic silk-ribbon undulation & gravitational flutter traveling inward along each ribbon!
+    // Live organic silk-ribbon undulation & gravitational flutter traveling inward along each ribbon
     float motionEnv = smoothstep(0.04, 0.35, aStreamT);
     float tWave = uTime * uSpeed * uWaveSpeed;
     float w1 = sin(aArcU * uWaveFreq + tWave + uPhase);
     float w2 = cos(aArcU * (uWaveFreq * 1.73) - tWave * 0.72 + uPhase * 1.9);
     float edgeFlutter = (uv.y - 0.5) * sin(aArcU * 2.1 + tWave * 1.35 + uPhase * 0.7);
 
+    // Extra harmonic silk vibration when this specific ribbon is touched/focused!
+    float focusAmp = 1.0 + uRibbonFocus * 0.55;
     vec3 radialXZ = normalize(vec3(pos.x, 0.0, pos.z) + vec3(0.0001, 0.0, 0.0));
-    pos.y += (w1 * 0.72 + w2 * 0.36) * uWaveAmp * motionEnv;
-    pos += radialXZ * ((w2 * 0.48 + edgeFlutter * 0.65) * uWaveAmp * motionEnv);
+    pos.y += (w1 * 0.72 + w2 * 0.36) * uWaveAmp * focusAmp * motionEnv;
+    pos += radialXZ * ((w2 * 0.48 + edgeFlutter * 0.65) * uWaveAmp * focusAmp * motionEnv);
 
     // Tidal vertex fracturing as camera approaches the singularity
     float tearAmt = (uProximity > 0.001 ? pow(uProximity, 1.55) : 0.0) * uShatter;
@@ -129,6 +142,55 @@ const streamVertexShader = /* glsl */ `
     }
 
     vec4 worldPos = modelMatrix * vec4(pos, 1.0);
+
+    // =========================================================================
+    // INTERACTIVE TOUCH REACTION: 3D Pointer Ray Repulsion, Swipe & Ripple!
+    // =========================================================================
+    float touchField = 0.0;
+    if (uHoverStrength > 0.002) {
+      vec3 toPt = worldPos.xyz - uRayOrigin;
+      float proj = dot(toPt, uRayDir);
+      if (proj > 0.5) {
+        vec3 closestOnRay = uRayOrigin + uRayDir * proj;
+        vec3 awayVec = worldPos.xyz - closestOnRay;
+        float rayDist = length(awayVec);
+        vec3 awayDir = awayVec / max(rayDist, 0.001);
+
+        // Depth-scaled tactile radius so touching near OR distant ribbons feels responsive
+        float touchRadius = 1.65 + proj * 0.085;
+        touchField = exp(-(rayDist * rayDist) / (touchRadius * touchRadius)) * uHoverStrength;
+
+        // Focused ribbon reacts extra vividly; neighboring ribbons react subtly
+        float reactGain = (0.42 + 0.88 * uRibbonFocus) * motionEnv;
+
+        // Physical silk parting + dynamic cursor swipe wake + high-frequency touch ripple!
+        float touchRipple = sin(rayDist * 2.8 - uTime * 13.0) * 0.42;
+        vec3 deflect = awayDir * (touchField * (1.25 + touchRipple) * reactGain);
+        deflect += uPointerVel * (touchField * 1.15 * reactGain);
+        worldPos.xyz += deflect;
+      }
+    }
+
+    // =========================================================================
+    // CLICK / TAP 3D SHOCKWAVE RIPPLE expanding outward from exact click point!
+    // =========================================================================
+    float shockWave = 0.0;
+    if (uClickAge > 0.0 && uClickAge < 2.2) {
+      vec3 fromClick = worldPos.xyz - uClickPos;
+      float clickDist = length(fromClick);
+      float waveRadius = uClickAge * 24.0;
+      float ringDelta = clickDist - waveRadius;
+      float ringEnv = exp(-(ringDelta * ringDelta) * 0.12) * exp(-uClickAge * 1.45);
+      float osc = sin(ringDelta * 1.8);
+      shockWave = ringEnv * (0.65 + 0.35 * abs(osc));
+
+      vec3 pushDir = fromClick / max(clickDist, 0.001);
+      worldPos.xyz += pushDir * (ringEnv * osc * 1.45 * motionEnv);
+      worldPos.y += ringEnv * 0.85 * motionEnv;
+    }
+
+    vTouchField = touchField;
+    vShockWave = shockWave;
     vWorldPos = worldPos.xyz;
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
@@ -141,6 +203,8 @@ const streamFragmentShader = /* glsl */ `
   varying float vStreamT;
   varying float vArcU;
   varying vec3 vWorldPos;
+  varying float vTouchField;
+  varying float vShockWave;
 
   uniform sampler2D uMap;
   uniform float uTime;
@@ -152,6 +216,10 @@ const streamFragmentShader = /* glsl */ `
   uniform float uProximity;
   uniform float uShatter;
   uniform float uPhase;
+  uniform float uRibbonFocus;
+  uniform vec3 uRayOrigin;
+  uniform vec3 uRayDir;
+  uniform float uHoverStrength;
   uniform vec3 uTint;
   uniform vec3 uBhPos;
   uniform float uShadowRadius;
@@ -160,14 +228,27 @@ const streamFragmentShader = /* glsl */ `
 
   void main() {
     // Keep pure obsidian black event horizon shadow clean from EVERY 3D direction
-    // and smoothly balance convergence energy where 34 ribbons plunge into the core
     float distToBh = length(vWorldPos - uBhPos);
     float innerShadowGuard = smoothstep(uShadowRadius * 1.01, uShadowRadius * 1.52, distToBh);
     if (innerShadowGuard < 0.005) discard;
 
-    // Continuous inward gravitational flow along each vertical spiral curtain
+    // Exact per-pixel touch proximity for razor-sharp localized glow right under the cursor!
+    float pixelTouch = vTouchField;
+    if (uHoverStrength > 0.002) {
+      vec3 toFrag = vWorldPos - uRayOrigin;
+      float proj = dot(toFrag, uRayDir);
+      if (proj > 0.5) {
+        vec3 closestOnRay = uRayOrigin + uRayDir * proj;
+        float rDist = length(vWorldPos - closestOnRay);
+        float tightR = 1.15 + proj * 0.068;
+        pixelTouch = max(pixelTouch, exp(-(rDist * rDist) / (tightR * tightR)) * uHoverStrength);
+      }
+    }
+
+    // Continuous inward gravitational flow (surges softly when touched!)
     float accelStretch = 1.0 + 0.44 * exp(-vStreamT * 4.8);
-    float flowU = vArcU * uTexScaleU * accelStretch + uTime * uSpeed * uInfallSpeed;
+    float touchFlowOffset = pixelTouch * 0.045 * (0.4 + 0.6 * uRibbonFocus);
+    float flowU = vArcU * uTexScaleU * accelStretch + uTime * uSpeed * uInfallSpeed + touchFlowOffset;
     vec2 sampleUv = vec2(fract(flowU), vUv.y);
 
     // Tidal shatter UV fracture when camera zooms close to the black hole
@@ -192,10 +273,11 @@ const streamFragmentShader = /* glsl */ `
 
     vec4 tex = texture2D(uMap, sampleUv);
 
-    // Sleek ribbon borders on top & bottom edges of the vertical curtain
+    // Sleek ribbon borders (ignite brightly along touched/focused ribbon edges!)
     float edgeV = smoothstep(0.0, 0.03, vUv.y) * smoothstep(1.0, 0.97, vUv.y);
-    float topHairline = uBorderGlow * exp(-abs(vUv.y - 0.985) * 85.0);
-    float botHairline = (uBorderGlow * 0.55) * exp(-abs(vUv.y - 0.015) * 85.0);
+    float borderBoost = 1.0 + uRibbonFocus * 1.15 + pixelTouch * 1.65 + vShockWave * 1.8;
+    float topHairline = uBorderGlow * borderBoost * exp(-abs(vUv.y - 0.985) * 85.0);
+    float botHairline = (uBorderGlow * 0.55) * borderBoost * exp(-abs(vUv.y - 0.015) * 85.0);
     float hairline = (topHairline + botHairline) * shardMask;
 
     // Smooth entry from outer space (kept visible far out along long hero trajectories!)
@@ -203,10 +285,15 @@ const streamFragmentShader = /* glsl */ `
     float innerFade = smoothstep(0.0, 0.055, vStreamT);
     float endEnvelope = outerFade * innerFade * innerShadowGuard;
 
-    // Thermal heating: antique bronze-gold in deep space -> glowing champagne-white near core
+    // Thermal heating + interactive touch energy ignition!
     float infallHeat = exp(-max(0.0, distToBh - uShadowRadius) * 0.22);
-    vec3 colHot = vec3(1.0, 0.96, 0.87);
+    vec3 colHot = vec3(1.0, 0.97, 0.89);
+    vec3 colTouchAura = vec3(1.0, 0.94, 0.78);
     vec3 col = mix(uTint, colHot, clamp(infallHeat * 0.74 + tex.a * 0.22, 0.0, 1.0));
+
+    // Touched area & resonant ribbon glow shift toward blazing ivory-champagne with subtle gold shimmer
+    float energyExcite = clamp(pixelTouch * (0.55 + 0.75 * uRibbonFocus) + vShockWave * 1.15, 0.0, 1.5);
+    col = mix(col, vec3(1.0, 0.98, 0.92), clamp(energyExcite * 0.65 + uRibbonFocus * 0.22, 0.0, 0.9));
 
     // Close camera soft clip
     float camDist = length(vWorldPos - cameraPosition);
@@ -215,19 +302,24 @@ const streamFragmentShader = /* glsl */ `
     // Event horizon shadow occlusion for ribbons passing behind the black hole
     float bhMask = computeBhOcclusion(vWorldPos, cameraPosition, uBhPos, uShadowRadius);
 
-    // Alive traveling luminance shimmer racing inward along the ribbon
-    float infallPulse = 0.86 + 0.14 * sin(vArcU * 1.7 + uTime * uSpeed * 2.6 + uPhase);
+    // Alive traveling luminance shimmer (accelerates along resonant ribbon when touched!)
+    float resonanceWave = 1.0 + uRibbonFocus * (0.34 + 0.16 * sin(vArcU * 2.8 + uTime * 7.5));
+    float infallPulse = (0.86 + 0.14 * sin(vArcU * 1.7 + uTime * uSpeed * 2.6 + uPhase)) * resonanceWave;
+
+    // Soft translucent silk glow halo directly beneath cursor touch point & shockwave ring
+    float touchSheen = (pixelTouch * (0.14 + 0.22 * uRibbonFocus) + vShockWave * 0.36) * edgeV * shardMask;
 
     float eqAlpha = tex.a * edgeV * uOpacity * shardMask;
-    float alpha = (eqAlpha + hairline + crackGlow * edgeV * 0.50) * endEnvelope * nearFade * bhMask * infallPulse;
+    float alpha = (eqAlpha * (1.0 + energyExcite * 0.55) + hairline + touchSheen + crackGlow * edgeV * 0.50) * endEnvelope * nearFade * bhMask * infallPulse;
     if (alpha < 0.003) discard;
 
-    float funnelBoost = 0.88 + 0.52 * infallHeat;
+    float funnelBoost = (0.88 + 0.52 * infallHeat) * (1.0 + energyExcite * 0.95 + uRibbonFocus * 0.28);
     vec3 eqRgb = col * tex.rgb * eqAlpha * funnelBoost;
-    vec3 borderRgb = vec3(1.0, 0.90, 0.70) * hairline * (0.65 + 0.58 * infallHeat);
+    vec3 borderRgb = vec3(1.0, 0.93, 0.78) * hairline * (0.65 + 0.58 * infallHeat + energyExcite * 0.6);
+    vec3 sheenRgb = colTouchAura * touchSheen * (0.75 + 0.85 * tex.a);
     vec3 crackRgb = vec3(1.0, 0.86, 0.60) * crackGlow * edgeV * (0.35 + tex.a);
 
-    vec3 outRgb = (eqRgb + borderRgb + crackRgb) * endEnvelope * nearFade * bhMask * infallPulse;
+    vec3 outRgb = (eqRgb + borderRgb + sheenRgb + crackRgb) * endEnvelope * nearFade * bhMask * infallPulse;
     gl_FragColor = vec4(outRgb, alpha);
   }
 `;
@@ -436,7 +528,12 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
       uBhPos: sharedUniforms.uBhPos,
       uShadowRadius: sharedUniforms.uShadowRadius,
       uProximity: sharedUniforms.uProximity,
-      uShatter: sharedUniforms.uShatter
+      uShatter: sharedUniforms.uShatter,
+      uRayOrigin: sharedUniforms.uRayOrigin,
+      uRayDir: sharedUniforms.uRayDir,
+      uHoverStrength: sharedUniforms.uHoverStrength,
+      uClickPos: sharedUniforms.uClickPos,
+      uClickAge: sharedUniforms.uClickAge
     },
     vertexShader: /* glsl */ `
       attribute vec4 aStream;
@@ -448,11 +545,17 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
       uniform vec2 uGrid;
       uniform float uProximity;
       uniform float uShatter;
+      uniform vec3 uRayOrigin;
+      uniform vec3 uRayDir;
+      uniform float uHoverStrength;
+      uniform vec3 uClickPos;
+      uniform float uClickAge;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
       varying float vOpacity;
       varying float vLife;
+      varying float vTouchExcite;
 
       vec3 rotateEulerXYZ(vec3 p, vec3 e) {
         float cx = cos(e.x), sx = sin(e.x);
@@ -475,7 +578,6 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
         float y = aStream.w * smoothstep(0.0, 0.42, life) + sin(uTime * 1.1 + aStream.y * 3.0) * 0.18 * life;
         vec3 planePos = vec3(r * sin(spiralAngle), y, r * cos(spiralAngle));
 
-        // Gentle live 3D precession of sprite orbital plane
         vec3 liveEuler = aPlaneRot.xyz + vec3(
           sin(uTime * uSpeed * 0.18 + aStream.y) * 0.12,
           uTime * uSpeed * 0.04 * aPlaneRot.w,
@@ -490,9 +592,35 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
         }
 
         vec4 worldCenter = modelMatrix * vec4(localCenter, 1.0);
+
+        // Scatter & flare floating equations under pointer ray & click shockwave!
+        float touchExcite = 0.0;
+        if (uHoverStrength > 0.002) {
+          vec3 toPt = worldCenter.xyz - uRayOrigin;
+          float proj = dot(toPt, uRayDir);
+          if (proj > 0.5) {
+            vec3 closest = uRayOrigin + uRayDir * proj;
+            vec3 away = worldCenter.xyz - closest;
+            float d = length(away);
+            float rad = 1.8 + proj * 0.09;
+            float f = exp(-(d * d) / (rad * rad)) * uHoverStrength;
+            touchExcite = f;
+            worldCenter.xyz += (away / max(d, 0.001)) * (f * 1.6);
+          }
+        }
+        if (uClickAge > 0.0 && uClickAge < 2.2) {
+          vec3 fromClick = worldCenter.xyz - uClickPos;
+          float cd = length(fromClick);
+          float rd = cd - uClickAge * 24.0;
+          float env = exp(-(rd * rd) * 0.10) * exp(-uClickAge * 1.45);
+          touchExcite = max(touchExcite, env * 1.3);
+          worldCenter.xyz += (fromClick / max(cd, 0.001)) * (env * 2.2);
+        }
+        vTouchExcite = touchExcite;
+
         vec4 viewCenter = viewMatrix * worldCenter;
 
-        float sizeScale = aMeta.z * (0.42 + 0.68 * life);
+        float sizeScale = aMeta.z * (0.42 + 0.68 * life) * (1.0 + touchExcite * 0.34);
         vec2 quadOffset = position.xy * sizeScale;
         quadOffset.x *= (1.0 + 0.65 * tearAmt);
         quadOffset.y *= (1.0 - 0.25 * tearAmt);
@@ -523,6 +651,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
       varying vec3 vWorldPos;
       varying float vOpacity;
       varying float vLife;
+      varying float vTouchExcite;
 
       ${SHARED_GLSL}
 
@@ -547,12 +676,12 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
         float bhMask = computeBhOcclusion(vWorldPos, cameraPosition, uBhPos, uShadowRadius);
 
         float heat = exp(-vLife * 3.8);
-        vec3 col = mix(vec3(0.92, 0.78, 0.52), vec3(1.0, 0.97, 0.90), heat);
+        vec3 col = mix(vec3(0.92, 0.78, 0.52), vec3(1.0, 0.98, 0.92), clamp(heat + vTouchExcite * 0.85, 0.0, 1.0));
 
-        float alpha = tex.a * vOpacity * nearFade * bhMask * innerGuard;
+        float alpha = tex.a * vOpacity * (1.0 + vTouchExcite * 0.5) * nearFade * bhMask * innerGuard;
         if (alpha < 0.004) discard;
 
-        gl_FragColor = vec4(col * tex.rgb * alpha * (1.08 + 0.38 * heat), alpha);
+        gl_FragColor = vec4(col * tex.rgb * alpha * (1.08 + 0.38 * heat + vTouchExcite * 1.05), alpha);
       }
     `,
     transparent: true,
@@ -581,7 +710,14 @@ export function createEquationDiskSystem(textures) {
     uBhPos: { value: new THREE.Vector3(0, 0, 0) },
     uShadowRadius: { value: 1.18 * 2.58 },
     uProximity: { value: 0.0 },
-    uShatter: { value: 1.0 }
+    uShatter: { value: 1.0 },
+    // Interactive ribbon touch & click shockwave uniforms
+    uRayOrigin: { value: new THREE.Vector3() },
+    uRayDir: { value: new THREE.Vector3(0, 0, -1) },
+    uPointerVel: { value: new THREE.Vector3() },
+    uHoverStrength: { value: 0.0 },
+    uClickPos: { value: new THREE.Vector3() },
+    uClickAge: { value: 99.0 }
   };
 
   function makeStreamMaterial(tex, {
@@ -610,6 +746,13 @@ export function createEquationDiskSystem(textures) {
         uWaveFreq: { value: waveFreq },
         uWaveSpeed: { value: waveSpeed },
         uPhase: { value: phase },
+        uRibbonFocus: { value: 0.0 },
+        uRayOrigin: sharedUniforms.uRayOrigin,
+        uRayDir: sharedUniforms.uRayDir,
+        uPointerVel: sharedUniforms.uPointerVel,
+        uHoverStrength: sharedUniforms.uHoverStrength,
+        uClickPos: sharedUniforms.uClickPos,
+        uClickAge: sharedUniforms.uClickAge,
         uTint: { value: tint },
         uBhPos: sharedUniforms.uBhPos,
         uShadowRadius: sharedUniforms.uShadowRadius
@@ -800,26 +943,34 @@ export function createEquationDiskSystem(textures) {
   }
 
   const animatedStreams = [];
+  const interactableMeshes = [];
 
   for (const cfg of ribbonConfigs) {
     const geom = buildVerticalSpiralRibbonGeometry(cfg);
-    const mesh = new THREE.Mesh(geom, makeStreamMaterial(cfg.tex, cfg));
+    const mat = makeStreamMaterial(cfg.tex, cfg);
+    const mesh = new THREE.Mesh(geom, mat);
     mesh.renderOrder = cfg.targetGroup === outerHeroGroup ? 3 : 2;
+    mesh.userData.streamIndex = animatedStreams.length;
 
     const pivot = new THREE.Group();
     pivot.rotation.set(cfg.planeEuler[0], cfg.planeEuler[1], cfg.planeEuler[2], 'XYZ');
     pivot.add(mesh);
     cfg.targetGroup.add(pivot);
 
+    interactableMeshes.push(mesh);
     animatedStreams.push({
       mesh,
+      mat,
       pivot,
       baseEuler: cfg.planeEuler,
       spinSpeed: cfg.spinSpeed,
       precessRate: cfg.precessRate,
       nutateAmp: cfg.nutateAmp,
       nutateFreq: cfg.nutateFreq,
-      phase: cfg.phase
+      phase: cfg.phase,
+      focus: 0,
+      targetFocus: 0,
+      impulseBoost: 0
     });
   }
 
@@ -834,7 +985,20 @@ export function createEquationDiskSystem(textures) {
     innerGroup,
     outerHeroGroup,
     sharedUniforms,
-    update(dt, elapsed, speed, bhPos, proximity, shatterIntensity) {
+    interactableMeshes,
+    setHoveredStream(streamIndex) {
+      for (let i = 0; i < animatedStreams.length; i++) {
+        animatedStreams[i].targetFocus = i === streamIndex ? 1.0 : 0.0;
+      }
+    },
+    triggerRippleAt(worldPoint, streamIndex = -1) {
+      sharedUniforms.uClickPos.value.copy(worldPoint);
+      sharedUniforms.uClickAge.value = 0.001;
+      if (streamIndex >= 0 && streamIndex < animatedStreams.length) {
+        animatedStreams[streamIndex].impulseBoost = 1.0;
+      }
+    },
+    update(dt, elapsed, speed, bhPos, proximity, shatterIntensity, interaction = null) {
       motionTime += dt * speed;
       sharedUniforms.uTime.value = motionTime;
       sharedUniforms.uSpeed.value = 1.0;
@@ -842,12 +1006,33 @@ export function createEquationDiskSystem(textures) {
       sharedUniforms.uProximity.value = proximity;
       sharedUniforms.uShatter.value = shatterIntensity;
 
+      if (sharedUniforms.uClickAge.value < 5.0) {
+        sharedUniforms.uClickAge.value += dt;
+      }
+
+      if (interaction) {
+        sharedUniforms.uRayOrigin.value.copy(interaction.rayOrigin);
+        sharedUniforms.uRayDir.value.copy(interaction.rayDir);
+        sharedUniforms.uPointerVel.value.copy(interaction.pointerVel);
+        sharedUniforms.uHoverStrength.value = interaction.hoverStrength;
+      }
+
+      const focusDamp = 1.0 - Math.exp(-dt * 9.5);
+      const impulseDecay = Math.exp(-dt * 2.8);
+
       const t = motionTime;
       for (const s of animatedStreams) {
-        // 1. Active orbital swirl around each ribbon's own spiral axis (mixed CW & CCW!)
-        s.mesh.rotation.y += dt * speed * s.spinSpeed;
+        s.focus += (s.targetFocus - s.focus) * focusDamp;
+        s.impulseBoost *= impulseDecay;
 
-        // 2. Live 3D gyroscopic plane precession + organic nutation wobble!
+        const excitedFocus = Math.min(1.4, s.focus + s.impulseBoost * 0.8);
+        s.mat.uniforms.uRibbonFocus.value = excitedFocus;
+
+        // Touched ribbon briefly surges faster in its swirl!
+        const localSpinMult = 1.0 + excitedFocus * 0.55;
+        s.mesh.rotation.y += dt * speed * s.spinSpeed * localSpinMult;
+
+        // Live 3D gyroscopic plane precession + organic nutation wobble
         s.pivot.rotation.x =
           s.baseEuler[0] +
           t * s.precessRate[0] +

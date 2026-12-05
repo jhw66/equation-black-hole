@@ -51,6 +51,10 @@ body {
   cursor: move;
 }
 
+#scene-canvas.cursor-ribbon {
+  cursor: pointer;
+}
+
 /* Top Minimal Navigation */
 .hud-top {
   position: fixed;

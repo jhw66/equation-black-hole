@@ -127,8 +127,29 @@ const state = {
 let dragMode = 'none'; // 'none' | 'orbit' | 'core' | 'pinch'
 let lastX = 0;
 let lastY = 0;
+let downX = 0;
+let downY = 0;
+let downTime = 0;
 const activePointers = new Map();
 let lastPinchDist = 0;
+
+// 3D Pointer Ray + Swipe Velocity + Throttled Ribbon Raycaster for tactile ribbon touch reactions!
+const raycaster = new THREE.Raycaster();
+const interaction = {
+  pointerInside: false,
+  hoverStrength: 0,
+  rayOrigin: new THREE.Vector3(),
+  rayDir: new THREE.Vector3(0, 0, -1),
+  pointerVel: new THREE.Vector3(),
+  lastHitWorld: new THREE.Vector3(),
+  hasLastHit: false,
+  hoveredStreamIndex: -1,
+  lastRaycastMs: 0
+};
+const _tempVel = new THREE.Vector3();
+const _tempPlanePt = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _camUp = new THREE.Vector3();
 
 function getBhScreenPos() {
   const projected = state.bhPos.clone().project(camera);
@@ -167,20 +188,46 @@ canvas.addEventListener('pointerdown', (e) => {
 
   lastX = e.clientX;
   lastY = e.clientY;
+  downX = e.clientX;
+  downY = e.clientY;
+  downTime = performance.now();
+  interaction.pointerInside = true;
 
   if (e.button === 2 || e.shiftKey || isPointerOverCore(e.clientX, e.clientY)) {
     dragMode = 'core';
-    canvas.classList.remove('cursor-grab');
+    canvas.classList.remove('cursor-grab', 'cursor-ribbon');
     canvas.classList.add('cursor-grabbing');
   } else {
     dragMode = 'orbit';
+    canvas.classList.remove('cursor-ribbon');
     canvas.classList.add('cursor-orbiting');
   }
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  const prevDx = e.clientX - lastX;
+  const prevDy = e.clientY - lastY;
+
   state.mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
   state.mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  interaction.pointerInside = true;
+
+  // Compute smooth 3D world-space swipe velocity vector for silk ribbon wake deflection
+  if (dragMode === 'none') {
+    _camRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    _camUp.setFromMatrixColumn(camera.matrixWorld, 1);
+    const velScale = Math.min(2.2, Math.hypot(prevDx, prevDy) * 0.045);
+    if (velScale > 0.01) {
+      const invLen = 1 / Math.max(1, Math.hypot(prevDx, prevDy));
+      _tempVel
+        .set(0, 0, 0)
+        .addScaledVector(_camRight, prevDx * invLen * velScale)
+        .addScaledVector(_camUp, -prevDy * invLen * velScale);
+      interaction.pointerVel.lerp(_tempVel, 0.45);
+    }
+    lastX = e.clientX;
+    lastY = e.clientY;
+  }
 
   if (activePointers.has(e.pointerId)) {
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -234,13 +281,39 @@ canvas.addEventListener('pointermove', (e) => {
   } else {
     if (isPointerOverCore(e.clientX, e.clientY)) {
       canvas.classList.add('cursor-grab');
+      canvas.classList.remove('cursor-ribbon');
     } else {
       canvas.classList.remove('cursor-grab');
     }
   }
 });
 
+canvas.addEventListener('pointerleave', () => {
+  interaction.pointerInside = false;
+  interaction.hoveredStreamIndex = -1;
+  equationDisk.setHoveredStream(-1);
+  canvas.classList.remove('cursor-grab', 'cursor-ribbon');
+});
+
 function endPointer(e) {
+  const movedDist = Math.hypot(e.clientX - downX, e.clientY - downY);
+  const elapsedMs = performance.now() - downTime;
+
+  // Short click / tap on any ribbon triggers a blazing 3D golden shockwave ripple!
+  if (dragMode === 'orbit' && movedDist < 7 && elapsedMs < 380) {
+    raycaster.setFromCamera(state.mouseNdc, camera);
+    const hits = raycaster.intersectObjects(equationDisk.interactableMeshes, false);
+    if (hits.length > 0) {
+      const hit = hits[0];
+      const idx = hit.object.userData.streamIndex ?? -1;
+      equationDisk.triggerRippleAt(hit.point, idx);
+    } else {
+      // Even clicking near a ribbon sends a gentle shockwave into the nearest orbital depth
+      _tempPlanePt.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, state.distance * 0.72);
+      equationDisk.triggerRippleAt(_tempPlanePt, -1);
+    }
+  }
+
   activePointers.delete(e.pointerId);
   if (activePointers.size === 0) {
     if (dragMode === 'core') {
@@ -482,18 +555,45 @@ function animate() {
 
   updateCamera(dt);
 
+  // Update 3D pointer ray, smooth hover strength, swipe wake decay & throttled ribbon focus pick
+  raycaster.setFromCamera(state.mouseNdc, camera);
+  interaction.rayOrigin.copy(raycaster.ray.origin);
+  interaction.rayDir.copy(raycaster.ray.direction);
+
+  const wantHover = interaction.pointerInside && dragMode === 'none' ? 1.0 : 0.0;
+  interaction.hoverStrength += (wantHover - interaction.hoverStrength) * (1.0 - Math.exp(-dt * 10.0));
+  interaction.pointerVel.multiplyScalar(Math.exp(-dt * 7.5));
+
+  const nowMs = performance.now();
+  if (interaction.pointerInside && dragMode === 'none' && nowMs - interaction.lastRaycastMs > 36) {
+    interaction.lastRaycastMs = nowMs;
+    const hits = raycaster.intersectObjects(equationDisk.interactableMeshes, false);
+    const hitIdx = hits.length > 0 ? (hits[0].object.userData.streamIndex ?? -1) : -1;
+    if (hitIdx !== interaction.hoveredStreamIndex) {
+      interaction.hoveredStreamIndex = hitIdx;
+      equationDisk.setHoveredStream(hitIdx);
+    }
+    if (!canvas.classList.contains('cursor-grab')) {
+      canvas.classList.toggle('cursor-ribbon', hitIdx >= 0);
+    }
+  } else if (dragMode !== 'none' && interaction.hoveredStreamIndex !== -1) {
+    interaction.hoveredStreamIndex = -1;
+    equationDisk.setHoveredStream(-1);
+  }
+
   // Update starfield twinkle & ultra-subtle drift
   starfield.uniforms.uTime.value = state.simTime;
   starfield.points.rotation.y = state.simTime * 0.0025;
 
-  // Update 3D infalling spiral equation streams & sprites (with proximity tidal shattering!)
+  // Update 3D infalling spiral equation streams & sprites (with proximity shattering + touch reactions!)
   equationDisk.update(
     dt,
     state.simTime,
     state.paused ? 0 : state.speed,
     state.bhPos,
     state.proximity,
-    state.shatter
+    state.shatter,
+    interaction
   );
 
   // Sync raymarched Schwarzschild black hole uniforms with camera & disk tilt
