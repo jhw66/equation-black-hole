@@ -43,7 +43,143 @@ function drawWrappedEquation(ctx, eq, x, y, size, canvasWidth, alpha, color, glo
 }
 
 /**
- * 1. Hero Foreground Ribbon Texture (4096 x 768)
+ * 0. Master Hero Sovereign Curtain Texture (4096 x 1024)
+ * Exclusively for the 1–2 monumental main hero ribbons:
+ * 4 rich visual layers — translucent golden silk scroll + subtle scientific coordinate ruling +
+ * giant ghostly watermark equations + 12 dense packed micro-lanes + monumental bold incandescent
+ * marquee formulas for maximal information density and visual hierarchy!
+ */
+function buildMasterHeroTexture(maxAnisotropy) {
+  const W = 4096;
+  const H = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const rng = createRng(777);
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Layer 0: Rich translucent illuminated golden-bronze silk scroll body
+  const veilGrad = ctx.createLinearGradient(0, 0, 0, H);
+  veilGrad.addColorStop(0.0, 'rgba(215, 175, 110, 0.0)');
+  veilGrad.addColorStop(0.03, 'rgba(235, 195, 128, 0.14)');
+  veilGrad.addColorStop(0.18, 'rgba(175, 134, 76, 0.085)');
+  veilGrad.addColorStop(0.5, 'rgba(145, 108, 58, 0.065)');
+  veilGrad.addColorStop(0.82, 'rgba(175, 134, 76, 0.085)');
+  veilGrad.addColorStop(0.97, 'rgba(235, 195, 128, 0.12)');
+  veilGrad.addColorStop(1.0, 'rgba(215, 175, 110, 0.0)');
+  ctx.fillStyle = veilGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle scientific ruling lines & coordinate tick marks along upper/lower edges
+  ctx.fillStyle = 'rgba(255, 228, 178, 0.16)';
+  ctx.fillRect(0, 26, W, 1.5);
+  ctx.fillRect(0, H - 28, W, 1.5);
+  for (let tx = 0; tx < W; tx += 64) {
+    const major = tx % 256 === 0;
+    const tickH = major ? 12 : 6;
+    ctx.fillStyle = major ? 'rgba(255, 232, 185, 0.34)' : 'rgba(235, 198, 140, 0.16)';
+    ctx.fillRect(tx, 14, 1.5, tickH);
+    ctx.fillRect(tx, H - 14 - tickH, 1.5, tickH);
+  }
+
+  // Fine longitudinal plasma-silk streamlines
+  for (let i = 0; i < 95; i++) {
+    const y = 32 + rng() * (H - 64);
+    const h = 0.8 + rng() * 2.0;
+    ctx.fillStyle = `rgba(235, 200, 142, ${0.025 + rng() * 0.06})`;
+    ctx.fillRect(0, y, W, h);
+  }
+
+  // Layer 1: Monumental faint ghostly watermark equations across the full height
+  const ghostY = [H * 0.32, H * 0.70];
+  for (let g = 0; g < ghostY.length; g++) {
+    let gx = 90 + g * 210;
+    while (gx < W - 200) {
+      const eq = EQUATION_LIBRARY[Math.floor(rng() * EQUATION_LIBRARY.length)];
+      const size = 128 + rng() * 48;
+      const m = measureNode(ctx, eq, size);
+      drawWrappedEquation(ctx, eq, gx, ghostY[g] + (rng() - 0.5) * 90, size, W, 0.12 + rng() * 0.07, '#d4aa6a', 3);
+      gx += m.w + 260 + rng() * 260;
+    }
+  }
+
+  // Layer 2: 14 ultra-dense micro-lanes packed with crisp physics/math/chemistry formulas & constants
+  const microTracks = 14;
+  for (let r = 0; r < microTracks; r++) {
+    let x = rng() * 90;
+    const baseY = 62 + (r / (microTracks - 1)) * (H - 124);
+    while (x < W - 24) {
+      const eq = EQUATION_LIBRARY[Math.floor(rng() * EQUATION_LIBRARY.length)];
+      const bright = rng() > 0.72;
+      const size = bright ? (26 + rng() * 14) : (16 + rng() * 10);
+      const m = measureNode(ctx, eq, size);
+      const jitterY = (rng() - 0.5) * 26;
+      const alpha = bright ? (0.48 + rng() * 0.28) : (0.20 + rng() * 0.24);
+      drawWrappedEquation(ctx, eq, x, baseY + jitterY, size, W, alpha, bright ? '#faecc8' : '#e0be86', bright ? 3 : 0);
+      x += m.w + (bright ? 42 : 24) + rng() * 58;
+    }
+  }
+
+  // Layer 3: Monumental blazing Hero Marquee Equations (3 staggered stately lanes!)
+  const heroOrderA = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  let hx = 48;
+  let hi = 0;
+  while (hx < W - 180) {
+    const eq = EQUATION_LIBRARY[heroOrderA[hi % heroOrderA.length]];
+    hi++;
+    const size = 78 + (hi % 3) * 12;
+    const m = measureNode(ctx, eq, size);
+    const y = 265 + ((hi % 2) === 0 ? -36 : 32);
+    drawWrappedEquation(ctx, eq, hx, y, size, W, 0.96, '#fff8e8', 10);
+    hx += m.w + 150;
+  }
+
+  hx = 290;
+  hi = 5;
+  while (hx < W - 180) {
+    const eq = EQUATION_LIBRARY[heroOrderA[hi % heroOrderA.length]];
+    hi++;
+    const size = 66 + (hi % 3) * 11;
+    const m = measureNode(ctx, eq, size);
+    const y = 555 + ((hi % 2) === 0 ? -30 : 34);
+    drawWrappedEquation(ctx, eq, hx, y, size, W, 0.90, '#fae8c2', 8);
+    hx += m.w + 160;
+  }
+
+  hx = 140;
+  hi = 9;
+  while (hx < W - 180) {
+    const eq = EQUATION_LIBRARY[heroOrderA[hi % heroOrderA.length]];
+    hi++;
+    const size = 56 + (hi % 3) * 10;
+    const m = measureNode(ctx, eq, size);
+    const y = 825 + ((hi % 2) === 0 ? -26 : 24);
+    drawWrappedEquation(ctx, eq, hx, y, size, W, 0.84, '#f2d9a8', 7);
+    hx += m.w + 155;
+  }
+
+  // Crisp luminous golden upper & lower architectural borders
+  const topEdge = ctx.createLinearGradient(0, 0, 0, 18);
+  topEdge.addColorStop(0, 'rgba(255, 244, 214, 0.0)');
+  topEdge.addColorStop(0.35, 'rgba(255, 236, 194, 0.72)');
+  topEdge.addColorStop(1, 'rgba(255, 224, 170, 0.0)');
+  ctx.fillStyle = topEdge;
+  ctx.fillRect(0, 2, W, 18);
+
+  const botEdge = ctx.createLinearGradient(0, H - 18, 0, H);
+  botEdge.addColorStop(0, 'rgba(255, 224, 170, 0.0)');
+  botEdge.addColorStop(0.65, 'rgba(255, 230, 182, 0.45)');
+  botEdge.addColorStop(1, 'rgba(255, 244, 214, 0.0)');
+  ctx.fillStyle = botEdge;
+  ctx.fillRect(0, H - 18, W, 18);
+
+  return makeTexture(canvas, maxAnisotropy);
+}
+
+/**
+ * 1. Secondary Hero Ribbon Texture (2048 x 512)
  * Crisp, bold marquee equations layered over rich medium/small formulas for the sweeping
  * bottom-right foreground ribbon (matching orb_02.png).
  */
@@ -308,6 +444,7 @@ function buildSpriteAtlas(maxAnisotropy) {
 export function generateAllEquationTextures(renderer) {
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   return {
+    masterHero: buildMasterHeroTexture(maxAniso),
     heroRibbon: buildHeroRibbonTexture(maxAniso),
     denseTapestry: buildDenseTapestryTexture(maxAniso),
     innerDisk: buildInnerDiskTexture(maxAniso),
