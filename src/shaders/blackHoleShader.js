@@ -27,7 +27,6 @@ const fragmentShader = /* glsl */ `
   const float PI = 3.14159265359;
   const float TWO_PI = 6.28318530718;
 
-  // Hash / smooth 2D noise for fine hot plasma filaments
   float hash21(vec2 p) {
     p = fract(p * vec2(234.34, 435.345));
     p += dot(p, p + 34.23);
@@ -50,90 +49,92 @@ const fragmentShader = /* glsl */ `
     float a = 0.5;
     for (int i = 0; i < 3; i++) {
       v += a * noise2D(p);
-      p = p * 2.03 + vec2(17.1, 31.7);
+      p = p * 2.02 + vec2(13.7, 29.3);
       a *= 0.5;
     }
     return v;
   }
 
-  // Sample the rotating inner equation + plasma accretion disk at polar hit point
+  // Sample the rotating inner equation + golden plasma accretion disk at polar crossing
   vec4 sampleAccretionDisk(vec3 hitPos, vec3 rayDir, int hitCount) {
     float r = length(hitPos.xz);
-    const float rIn = 1.56;
-    const float rOut = 9.8;
+    // Physically inspired ISCO inner edge leaving a crisp dark gap inside the photon sphere
+    const float rIn = 2.15;
+    const float rOut = 10.6;
 
     if (r < rIn || r > rOut) return vec4(0.0);
 
     float normR = (r - rIn) / (rOut - rIn);
 
-    // Smooth inner and outer radial envelopes
-    float innerFade = smoothstep(0.0, 0.045, normR);
-    float outerFade = pow(1.0 - smoothstep(0.28, 1.0, normR), 1.65);
+    // Crisp inner cutoff & graceful outer decay into 3D outer ribbons
+    float innerFade = smoothstep(0.0, 0.06, normR);
+    float outerFade = pow(1.0 - smoothstep(0.22, 1.0, normR), 1.9);
 
     float angle = atan(hitPos.x, hitPos.z);
 
-    // Keplerian differential angular velocity (inner orbits noticeably faster, gliding right-to-left in foreground)
-    float omega = 0.52 / pow(max(r * 0.45, 0.5), 0.72);
+    // Keplerian differential rotation (right-to-left in foreground)
+    float omega = 0.50 / pow(max(r * 0.42, 0.6), 0.72);
     float rotAngle = angle + uTime * uSpeed * omega;
 
-    // Primary crisp equation layer mapped right-side-up & left-to-right around the disk
+    // Primary equation layer mapped right-side-up & left-to-right
     float u1 = fract(rotAngle / TWO_PI * 2.0);
-    float v1 = clamp(1.0 - normR * 1.08, 0.01, 0.99);
+    float v1 = clamp(1.0 - normR * 1.05, 0.02, 0.98);
     vec4 eq1 = texture2D(uInnerDiskTex, vec2(u1, v1));
 
-    // Secondary spiral-twisted inner filament layer for rich layered depth
-    float spiralAngle = angle + log(max(r, 1.0)) * 2.4 + uTime * uSpeed * omega * 1.18;
+    // Secondary spiral-twisted golden filament layer
+    float spiralAngle = angle + log(max(r, 1.0)) * 2.3 + uTime * uSpeed * omega * 1.15;
     float u2 = fract(spiralAngle / TWO_PI * 3.0);
-    float v2 = clamp(1.0 - (normR * 0.85 + 0.05), 0.01, 0.99);
+    float v2 = clamp(1.0 - (normR * 0.82 + 0.06), 0.02, 0.98);
     vec4 eq2 = texture2D(uInnerDiskTex, vec2(u2, v2));
 
-    // Fine luminous concentric plasma striations (characteristic of Gargantua)
-    float ringCoord = r * 7.5 - uTime * uSpeed * 0.35;
-    float radialStreaks = 0.55 + 0.45 * sin(ringCoord + fbm(vec2(rotAngle * 3.0, r * 2.5)) * 4.5);
-    float fineStreaks = 0.5 + 0.5 * fbm(vec2(rotAngle * 6.0 / PI * 3.0, r * 5.2));
-    float innerGlow = exp(-normR * 7.2) * (0.72 + 0.45 * radialStreaks * fineStreaks);
-    float midGlow = exp(-normR * 2.8) * 0.24 * radialStreaks;
+    // Smooth silky radial plasma striations (no harsh aliasing ridges)
+    float n1 = fbm(vec2(rotAngle * 1.6, r * 1.45 - uTime * uSpeed * 0.12));
+    float n2 = fbm(vec2(rotAngle * 3.2 + 4.1, r * 2.8));
+    float silkyStreaks = 0.45 + 0.55 * (n1 * 0.65 + n2 * 0.35);
 
-    // Combine equations & plasma glow
-    float eqSignal = eq1.a * 1.15 + eq2.a * 0.52 * (1.0 - normR * 0.4);
-    float density = (eqSignal * (0.85 + 0.65 * exp(-normR * 3.2)) + innerGlow + midGlow) * innerFade * outerFade;
+    // Concentrated hot golden-white rim right near inner ISCO, quickly falling off
+    float innerRimGlow = exp(-normR * 8.5) * (0.58 + 0.36 * silkyStreaks);
+    float midPlasma = exp(-normR * 3.4) * 0.16 * silkyStreaks;
 
-    // Warm blackbody-inspired champagne/gold/incandescent palette matching reference video
-    vec3 colHot = vec3(1.00, 0.97, 0.90);     // incandescent ivory-white near photon ring
-    vec3 colMid = vec3(0.94, 0.78, 0.52);     // luminous champagne gold
-    vec3 colCool = vec3(0.58, 0.41, 0.21);    // antique deep amber-gold outer dust
+    float eqSignal = eq1.a * 0.92 + eq2.a * 0.42 * (1.0 - normR * 0.45);
+    float density = (eqSignal * (0.68 + 0.48 * exp(-normR * 3.5)) + innerRimGlow + midPlasma) * innerFade * outerFade;
 
-    float heat = exp(-normR * 4.0);
-    vec3 baseCol = mix(colCool, colMid, smoothstep(0.0, 0.55, 1.0 - normR));
-    baseCol = mix(baseCol, colHot, smoothstep(0.32, 0.92, heat + eq1.a * 0.38));
+    // Rich champagne-gold & warm ivory-white Interstellar palette
+    vec3 colHot = vec3(1.00, 0.96, 0.87);   // incandescent warm-white near ISCO
+    vec3 colMid = vec3(0.88, 0.69, 0.40);   // rich golden champagne
+    vec3 colCool = vec3(0.45, 0.30, 0.14);  // deep antique bronze-gold outer dust
 
-    // Relativistic Doppler beaming: approaching side slightly brighter & whiter
+    float heat = exp(-normR * 4.6);
+    vec3 baseCol = mix(colCool, colMid, smoothstep(0.0, 0.65, 1.0 - normR));
+    baseCol = mix(baseCol, colHot, smoothstep(0.40, 0.94, heat + eq1.a * 0.30));
+
+    // Relativistic Doppler beaming (subtle approaching-side brightening on bottom-left)
     vec3 tangent = normalize(vec3(-hitPos.z, 0.0, hitPos.x));
     float doppler = dot(tangent, -rayDir);
-    float beaming = 1.0 + 0.34 * doppler * (1.0 - normR * 0.55);
+    float beaming = 1.0 + 0.28 * doppler * (1.0 - normR * 0.5);
     baseCol *= beaming;
-    baseCol = mix(baseCol, vec3(1.0, 0.98, 0.94), max(0.0, doppler) * 0.22 * heat);
+    baseCol = mix(baseCol, vec3(1.0, 0.98, 0.92), max(0.0, doppler) * 0.18 * heat);
 
-    // Secondary / lensed crossings slightly softer in opacity so they layer smoothly
-    float orderGain = (hitCount == 0) ? 1.18 : (hitCount == 1 ? 0.92 : 0.62);
+    // Keep lensed arches silky & controlled rather than blown-out white
+    float orderGain = (hitCount == 0) ? 0.95 : (hitCount == 1 ? 0.72 : 0.45);
 
-    vec3 emission = baseCol * density * orderGain * 1.38;
-    float alpha = clamp(density * (hitCount == 0 ? 0.92 : 0.65), 0.0, 0.95);
+    vec3 emission = baseCol * density * orderGain;
+    float alpha = clamp(density * (hitCount == 0 ? 0.95 : 0.68), 0.0, 0.96);
     return vec4(emission, alpha);
   }
 
   void main() {
-    // Reconstruct exact world-space camera ray for this pixel
+    // Reconstruct exact camera ray in world space
     vec4 viewPos = uInvProjectionMatrix * vec4(vNdc, -1.0, 1.0);
     vec3 rayDirView = normalize(viewPos.xyz / viewPos.w);
     vec3 rayDirWorld = normalize((uCameraWorldMatrix * vec4(rayDirView, 0.0)).xyz);
 
-    // Transform into normalized Black Hole disk space (Rs = 1.0, disk on y = 0)
+    // Transform into Black Hole disk space (Rs = 1.0, accretion disk on y = 0)
     vec3 ro = uInvDiskMatrix * ((uCameraPos - uBhPos) / uRs);
     vec3 rd = normalize(uInvDiskMatrix * rayDirWorld);
 
-    // Bounding sphere fast-forward (R_bound = 14.5 Rs)
-    const float R_BOUND = 14.5;
+    // Bounding sphere fast-forward (R_bound = 16.0 Rs)
+    const float R_BOUND = 16.0;
     float bProj = dot(ro, rd);
     float cProj = dot(ro, ro) - R_BOUND * R_BOUND;
     float disc = bProj * bProj - cProj;
@@ -146,7 +147,6 @@ const fragmentShader = /* glsl */ `
     vec3 pos = ro + rd * tStart;
     vec3 vel = rd;
 
-    // Conserved specific angular momentum squared h^2 = |r x v|^2
     vec3 hVec = cross(pos, vel);
     float h2 = dot(hVec, hVec);
 
@@ -156,37 +156,32 @@ const fragmentShader = /* glsl */ `
     bool captured = false;
     int hitCount = 0;
 
-    // Velocity-Verlet / Leapfrog integration of Schwarzschild null geodesic
-    // d2r/dl2 = -1.5 * uLensing * h^2 * r / |r|^5
-    const int MAX_STEPS = 110;
+    // High-precision leapfrog integration of Schwarzschild null geodesic
+    const int MAX_STEPS = 140;
     for (int i = 0; i < MAX_STEPS; i++) {
       float r2 = dot(pos, pos);
       float r = sqrt(r2);
       minR = min(minR, r);
 
-      // Event horizon capture
+      // Event horizon capture -> pure obsidian black shadow unless front disk crossed earlier
       if (r < 1.02) {
         captured = true;
         break;
       }
 
-      // Escaped bounding sphere (only after entering)
       if (r > R_BOUND + 0.5 && dot(pos, vel) > 0.0) {
         break;
       }
 
-      // Adaptive step size: tight near photon sphere, larger far out
-      float dt = clamp(r * 0.072, 0.036, 0.52);
+      float dt = clamp(r * 0.056, 0.026, 0.44);
 
-      // Acceleration at current position
       float invR5 = 1.0 / (r2 * r2 * r);
       vec3 acc = (-1.5 * uLensing * h2 * invR5) * pos;
 
-      // Half-step velocity & full-step position
       vec3 velHalf = vel + acc * (0.5 * dt);
       vec3 nextPos = pos + velHalf * dt;
 
-      // Check equatorial accretion disk plane crossing (y = 0)
+      // Exact equatorial disk crossing
       if ((pos.y > 0.0 && nextPos.y <= 0.0) || (pos.y < 0.0 && nextPos.y >= 0.0)) {
         float denom = abs(pos.y) + abs(nextPos.y) + 1e-6;
         float frac = abs(pos.y) / denom;
@@ -195,12 +190,11 @@ const fragmentShader = /* glsl */ `
         vec4 diskSample = sampleAccretionDisk(hitPos, normalize(velHalf), hitCount);
         if (diskSample.a > 0.001) {
           accumColor += transmittance * diskSample.rgb;
-          transmittance *= (1.0 - diskSample.a * 0.72);
+          transmittance *= (1.0 - diskSample.a * 0.78);
           hitCount++;
         }
       }
 
-      // Update acceleration & velocity
       float nr2 = dot(nextPos, nextPos);
       float nr = sqrt(nr2);
       vec3 nextAcc = (-1.5 * uLensing * h2 / (nr2 * nr2 * nr)) * nextPos;
@@ -208,22 +202,25 @@ const fragmentShader = /* glsl */ `
       pos = nextPos;
     }
 
-    // Razor-sharp glowing photon ring right at the critical shadow rim (r_min -> 1.5 Rs)
+    // Razor-sharp, crisp golden-white photon ring right outside the pitch-black shadow boundary!
     if (!captured) {
-      float photonProx = exp(-abs(minR - 1.50) * 14.5);
-      float outerHalo = exp(-max(0.0, minR - 1.50) * 3.8) * 0.26;
-      vec3 photonCol = vec3(1.0, 0.95, 0.85) * (photonProx * 1.45 + outerHalo);
-      accumColor += transmittance * photonCol;
-    } else {
-      // Subtle crisp rim glow on the exact inner edge of the shadow
-      float rim = exp(-max(0.0, minR - 1.02) * 18.0) * 0.12;
-      accumColor += transmittance * vec3(1.0, 0.94, 0.82) * rim;
+      // Very tight critical photon sphere ring (r_min -> 1.50 Rs)
+      float photonRing = exp(-abs(minR - 1.50) * 26.0) * 1.15;
+      float softGoldenHalo = exp(-max(0.0, minR - 1.50) * 5.2) * 0.18;
+      vec3 ringCol = vec3(1.0, 0.96, 0.86) * photonRing + vec3(0.92, 0.74, 0.44) * softGoldenHalo;
+      accumColor += transmittance * ringCol;
     }
 
-    // Premultiplied alpha output:
-    // - Captured rays have alpha = 1.0 (pitch-black shadow + any front-disk crossing on top)
-    // - Escaped rays have soft alpha proportional to plasma opacity, glowing seamlessly over stars
-    float outAlpha = captured ? 1.0 : clamp(1.0 - transmittance + max(accumColor.r, max(accumColor.g, accumColor.b)) * 0.35, 0.0, 1.0);
+    // Soft-knee HDR shoulder compression: preserves crisp glowing highlights (~1.35 peak)
+    // while preventing nuclear whiteout or grey bloom fog over the pitch-black shadow & space!
+    accumColor = accumColor / (1.0 + accumColor * 0.48);
+
+    // Premultiplied alpha:
+    // Captured shadow pixels have alpha = 1.0 and rgb = (0,0,0) (pure obsidian black!)
+    // except where the front accretion disk cleanly crosses in front of the lower shadow edge.
+    float outAlpha = captured
+      ? 1.0
+      : clamp(1.0 - transmittance + max(accumColor.r, max(accumColor.g, accumColor.b)) * 0.25, 0.0, 1.0);
 
     if (outAlpha < 0.002 && !captured) {
       discard;
@@ -242,7 +239,7 @@ export function createBlackHoleCore(innerDiskTexture) {
     uCameraPos: { value: new THREE.Vector3() },
     uBhPos: { value: new THREE.Vector3(0, 0, 0) },
     uInvDiskMatrix: { value: new THREE.Matrix3() },
-    uRs: { value: 1.55 },
+    uRs: { value: 1.18 },
     uTime: { value: 0 },
     uSpeed: { value: 1.0 },
     uLensing: { value: 1.0 },
@@ -256,7 +253,6 @@ export function createBlackHoleCore(innerDiskTexture) {
     transparent: true,
     depthTest: false,
     depthWrite: false,
-    // Premultiplied alpha blending: out = src.rgb * 1 + dst.rgb * (1 - src.a)
     blending: THREE.CustomBlending,
     blendEquation: THREE.AddEquation,
     blendSrc: THREE.OneFactor,

@@ -22,7 +22,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setClearColor(0x000000, 1);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 0.98;
 
 const scene = new THREE.Scene();
 
@@ -40,9 +40,9 @@ composer.addPass(renderPass);
 
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.68, // strength
-  0.62, // radius
-  0.38  // threshold
+  0.32, // tight velvety bloom strength (keeps space & shadow obsidian black)
+  0.35, // crisp focused radius
+  0.82  // high threshold so only incandescent photon ring & hot highlights glow
 );
 composer.addPass(bloomPass);
 
@@ -72,14 +72,14 @@ scene.add(equationDisk.rootGroup);
 const PRESETS = {
   edge: {
     azimuth: 0.08,
-    elevation: 0.19, // ~11 deg above tilted disk plane -> sweeping foreground hero ribbon!
-    distance: 25.2,
-    lookOffset: new THREE.Vector3(0.85, -0.25, 0)
+    elevation: 0.24, // ~14 deg above tilted disk plane -> crisp dark shadow + sweeping foreground hero ribbon
+    distance: 27.2,
+    lookOffset: new THREE.Vector3(1.15, -0.35, 0)
   },
   top: {
     azimuth: 0.35,
     elevation: 1.24, // ~71 deg steep overhead spiral vortex (matches frame_09)
-    distance: 27.5,
+    distance: 28.5,
     lookOffset: new THREE.Vector3(0, 0, 0)
   }
 };
@@ -307,13 +307,13 @@ btnReset.addEventListener('click', () => {
   applyPreset('edge');
   state.speed = 1.0;
   state.lensing = 1.0;
-  bloomPass.strength = 0.68;
+  bloomPass.strength = 0.32;
   sliderSpeed.value = '1.0';
   sliderLensing.value = '1.0';
-  sliderBloom.value = '0.68';
+  sliderBloom.value = '0.32';
   valSpeed.textContent = '1.00×';
   valLensing.textContent = '1.00';
-  valBloom.textContent = '0.68';
+  valBloom.textContent = '0.32';
   if (state.paused) {
     state.paused = false;
     btnPause.textContent = 'PAUSE';

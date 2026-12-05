@@ -78,26 +78,26 @@ const ribbonFragmentShader = /* glsl */ `
     // Optional subtle luminous architectural hairline along top edge (seen on outer hero ribbon)
     float hairline = uBorderGlow * exp(-abs(vUv.y - 0.96) * 58.0);
 
-    // Radial thermal glow: warmer white closer to singularity, antique gold farther out
+    // Radial thermal glow: warm champagne near core, rich antique bronze-gold farther out
     float distToBh = length(vWorldPos - uBhPos);
-    float heat = exp(-max(0.0, distToBh - 4.2) * 0.14);
-    vec3 warmWhite = vec3(1.0, 0.96, 0.87);
-    vec3 col = mix(uTint, warmWhite, clamp(heat * 0.72 + tex.a * 0.25, 0.0, 1.0));
+    float heat = exp(-max(0.0, distToBh - 3.2) * 0.16);
+    vec3 warmWhite = vec3(1.0, 0.95, 0.85);
+    vec3 col = mix(uTint, warmWhite, clamp(heat * 0.58 + tex.a * 0.22, 0.0, 1.0));
 
-    // Smooth distance fade at very far / very close edges
+    // Smooth distance fade at very close camera edge
     float camDist = length(vWorldPos - cameraPosition);
-    float nearFade = smoothstep(1.2, 3.8, camDist);
+    float nearFade = smoothstep(1.5, 4.5, camDist);
 
     // Occlusion behind black hole event horizon shadow
     float bhMask = computeBhOcclusion(vWorldPos, cameraPosition, uBhPos, uShadowRadius);
 
     // Subtle shimmer along the equations
-    float shimmer = 0.92 + 0.08 * sin(vUv.x * 18.0 - uTime * 1.4);
+    float shimmer = 0.94 + 0.06 * sin(vUv.x * 16.0 - uTime * 1.2);
 
     float alpha = (tex.a * edgeV * uOpacity + hairline) * nearFade * bhMask * shimmer;
     if (alpha < 0.003) discard;
 
-    vec3 outRgb = col * (tex.rgb * tex.a * edgeV * uOpacity * 1.25 + vec3(1.0, 0.93, 0.78) * hairline) * nearFade * bhMask;
+    vec3 outRgb = col * (tex.rgb * tex.a * edgeV * uOpacity * 0.92 + vec3(1.0, 0.90, 0.72) * hairline) * nearFade * bhMask;
     gl_FragColor = vec4(outRgb, alpha);
   }
 `;
@@ -378,7 +378,7 @@ export function createEquationDiskSystem(textures) {
     uTime: { value: 0 },
     uSpeed: { value: 1.0 },
     uBhPos: { value: new THREE.Vector3(0, 0, 0) },
-    uShadowRadius: { value: 1.55 * 2.58 } // matches Schwarzschild b_crit = 2.598 * uRs
+    uShadowRadius: { value: 1.18 * 2.58 } // matches Schwarzschild b_crit = 2.598 * uRs
   };
 
   function makeRibbonMaterial(tex, {
@@ -410,25 +410,25 @@ export function createEquationDiskSystem(textures) {
     });
   }
 
-  // 1. Sweeping Giant Foreground Hero Ribbon (passes near camera bottom-right at default view!)
+  // 1. Sweeping Giant Foreground Hero Ribbon (passes gracefully across bottom-right foreground!)
   const heroGeom = buildAnnularRibbonGeometry({
-    rInner: 17.8,
-    rOuter: 24.8,
+    rInner: 18.8,
+    rOuter: 25.4,
     segments: 260,
     rings: 8,
-    yOffset: -0.35,
-    yTilt: 0.45,
-    waveAmp: 0.22,
+    yOffset: -0.55,
+    yTilt: 0.42,
+    waveAmp: 0.18,
     waveFreq: 2
   });
   const heroMesh = new THREE.Mesh(
     heroGeom,
     makeRibbonMaterial(textures.heroRibbon, {
-      scrollSpeed: 0.022,
-      repeatU: 4.0,
-      opacity: 0.96,
-      borderGlow: 0.58,
-      tint: new THREE.Color('#f4dca8')
+      scrollSpeed: 0.020,
+      repeatU: 4.5,
+      opacity: 0.88,
+      borderGlow: 0.46,
+      tint: new THREE.Color('#efd39c')
     })
   );
   heroMesh.renderOrder = 3;
@@ -436,23 +436,23 @@ export function createEquationDiskSystem(textures) {
 
   // Subtle companion thin outer orbital track just inside hero ribbon
   const outerTrackGeom = buildAnnularRibbonGeometry({
-    rInner: 14.6,
-    rOuter: 17.2,
+    rInner: 15.2,
+    rOuter: 17.8,
     segments: 200,
     rings: 4,
-    yOffset: 0.12,
-    yTilt: -0.18,
-    waveAmp: 0.14,
+    yOffset: 0.08,
+    yTilt: -0.15,
+    waveAmp: 0.12,
     waveFreq: 3
   });
   const outerTrackMesh = new THREE.Mesh(
     outerTrackGeom,
     makeRibbonMaterial(textures.denseTapestry, {
-      scrollSpeed: 0.032,
+      scrollSpeed: 0.030,
       repeatU: 3.0,
-      opacity: 0.42,
-      borderGlow: 0.22,
-      tint: new THREE.Color('#c8a268')
+      opacity: 0.34,
+      borderGlow: 0.18,
+      tint: new THREE.Color('#bd9458')
     })
   );
   outerTrackMesh.renderOrder = 2;
@@ -460,10 +460,10 @@ export function createEquationDiskSystem(textures) {
 
   // 2. Four Layered Logarithmic Spiral Ribbon Sheets (dramatic vortex in top-down & edge-on views!)
   const spiralConfigs = [
-    { startAngle: 0.0, turns: 1.42, rStart: 4.8, rEnd: 24.5, widthStart: 2.2, widthEnd: 7.4, yOffset: 0.02, yWaveAmp: 0.28, opacity: 0.62, speed: 0.055, repeatU: 3.0 },
-    { startAngle: Math.PI * 0.52, turns: 1.38, rStart: 5.0, rEnd: 22.8, widthStart: 2.0, widthEnd: 6.4, yOffset: -0.12, yWaveAmp: 0.34, opacity: 0.54, speed: 0.048, repeatU: 2.8 },
-    { startAngle: Math.PI * 1.05, turns: 1.45, rStart: 4.7, rEnd: 25.0, widthStart: 2.1, widthEnd: 7.0, yOffset: 0.14, yWaveAmp: 0.25, opacity: 0.58, speed: 0.052, repeatU: 3.2 },
-    { startAngle: Math.PI * 1.56, turns: 1.32, rStart: 5.2, rEnd: 21.5, widthStart: 1.8, widthEnd: 5.6, yOffset: -0.06, yWaveAmp: 0.3, opacity: 0.46, speed: 0.062, repeatU: 2.6 }
+    { startAngle: 0.0, turns: 1.42, rStart: 3.9, rEnd: 24.0, widthStart: 1.8, widthEnd: 6.8, yOffset: 0.02, yWaveAmp: 0.24, opacity: 0.46, speed: 0.052, repeatU: 3.0 },
+    { startAngle: Math.PI * 0.52, turns: 1.38, rStart: 4.1, rEnd: 22.4, widthStart: 1.7, widthEnd: 5.9, yOffset: -0.10, yWaveAmp: 0.28, opacity: 0.40, speed: 0.046, repeatU: 2.8 },
+    { startAngle: Math.PI * 1.05, turns: 1.45, rStart: 3.8, rEnd: 24.6, widthStart: 1.8, widthEnd: 6.4, yOffset: 0.12, yWaveAmp: 0.22, opacity: 0.42, speed: 0.050, repeatU: 3.2 },
+    { startAngle: Math.PI * 1.56, turns: 1.32, rStart: 4.2, rEnd: 21.0, widthStart: 1.6, widthEnd: 5.2, yOffset: -0.05, yWaveAmp: 0.26, opacity: 0.35, speed: 0.058, repeatU: 2.6 }
   ];
 
   const spiralMeshes = [];
@@ -475,8 +475,8 @@ export function createEquationDiskSystem(textures) {
         scrollSpeed: cfg.speed,
         repeatU: cfg.repeatU,
         opacity: cfg.opacity,
-        borderGlow: 0.14,
-        tint: new THREE.Color('#dcb678')
+        borderGlow: 0.10,
+        tint: new THREE.Color('#cfa566')
       })
     );
     mesh.renderOrder = 2;
@@ -486,26 +486,26 @@ export function createEquationDiskSystem(textures) {
 
   // 3. Mid-Disk Continuous Annular Equation Bands (bridges raymarched inner core to outer ribbons)
   const midBand1 = new THREE.Mesh(
-    buildAnnularRibbonGeometry({ rInner: 5.6, rOuter: 11.4, segments: 180, rings: 5, yOffset: 0.0, waveAmp: 0.08, waveFreq: 2 }),
+    buildAnnularRibbonGeometry({ rInner: 4.6, rOuter: 10.6, segments: 180, rings: 5, yOffset: 0.0, waveAmp: 0.06, waveFreq: 2 }),
     makeRibbonMaterial(textures.denseTapestry, {
-      scrollSpeed: 0.075,
+      scrollSpeed: 0.072,
       repeatU: 2.0,
-      opacity: 0.66,
+      opacity: 0.48,
       borderGlow: 0.0,
-      tint: new THREE.Color('#edd09c')
+      tint: new THREE.Color('#e2c187')
     })
   );
   midBand1.renderOrder = 2;
   innerGroup.add(midBand1);
 
   const midBand2 = new THREE.Mesh(
-    buildAnnularRibbonGeometry({ rInner: 10.2, rOuter: 15.8, segments: 200, rings: 5, yOffset: -0.16, yTilt: 0.22, waveAmp: 0.14, waveFreq: 3 }),
+    buildAnnularRibbonGeometry({ rInner: 9.8, rOuter: 15.6, segments: 200, rings: 5, yOffset: -0.14, yTilt: 0.18, waveAmp: 0.12, waveFreq: 3 }),
     makeRibbonMaterial(textures.denseTapestry, {
-      scrollSpeed: 0.044,
+      scrollSpeed: 0.042,
       repeatU: 3.0,
-      opacity: 0.52,
-      borderGlow: 0.12,
-      tint: new THREE.Color('#d2ab6e')
+      opacity: 0.38,
+      borderGlow: 0.08,
+      tint: new THREE.Color('#c49a5c')
     })
   );
   midBand2.renderOrder = 2;
