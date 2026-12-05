@@ -198,9 +198,9 @@ const streamFragmentShader = /* glsl */ `
     float botHairline = (uBorderGlow * 0.55) * exp(-abs(vUv.y - 0.015) * 85.0);
     float hairline = (topHairline + botHairline) * shardMask;
 
-    // Smooth entry from outer space & luminous compression into the golden photon funnel
-    float outerFade = smoothstep(1.0, 0.80, vStreamT);
-    float innerFade = smoothstep(0.0, 0.06, vStreamT);
+    // Smooth entry from outer space (kept visible far out along long hero trajectories!)
+    float outerFade = smoothstep(1.0, 0.90, vStreamT);
+    float innerFade = smoothstep(0.0, 0.055, vStreamT);
     float endEnvelope = outerFade * innerFade * innerShadowGuard;
 
     // Thermal heating: antique bronze-gold in deep space -> glowing champagne-white near core
@@ -624,127 +624,130 @@ export function createEquationDiskSystem(textures) {
   }
 
   // ============================================================================
-  // STRONG 3-TIER CINEMATIC VISUAL HIERARCHY (34 DYNAMIC 3D VERTICAL RIBBONS):
-  // - TIER 1 (2 MONUMENTAL MASTER HERO RIBBONS): 2x–5x larger, brightest, 4K ultra-rich
-  //   encyclopedic formula curtains commanding the foreground & upper-left cross-plane!
-  // - TIER 2 (8 MEDIUM SUPPORTING RIBBONS): mid-scale multi-directional structural ribbons.
-  // - TIER 3 (24 SLENDER FAST ATMOSPHERIC FILAMENTS): fine, lively 3D streams filling deep space!
+  // CALIBRATED 3-TIER CINEMATIC HIERARCHY (50 DYNAMIC 3D VERTICAL RIBBONS):
+  // - TIER 1 (2 LONG SWEEPING MASTER HERO RIBBONS): sleek majestic scale (height 6.8–7.6),
+  //   long 1.6-turn trajectories sweeping far across the entire viewport with 4K ultra-rich detail!
+  // - TIER 2 (16 CLEAR MEDIUM SUPPORTING RIBBONS): vivid, legible multi-directional 3D ribbons.
+  // - TIER 3 (32 BRIGHT SLENDER FAST RIBBONS): rich, lively, crisp multi-directional streams
+  //   filling every quadrant of deep 3D space!
   // ============================================================================
   const ribbonConfigs = [
     // =========================================================================
-    // TIER 1 — MASTER HERO RIBBON #1: THE GRAND FOREGROUND SOVEREIGN CURTAIN
-    // Massive height (13.8!), ultra-rich 4K multi-layer formula scroll sweeping
-    // across bottom-right foreground -> curving into a grand U-turn -> plunging into core!
+    // TIER 1 — MASTER HERO RIBBON #1: LONG FOREGROUND SOVEREIGN CURTAIN
+    // Sleek majestic height (7.6), LONG 1.62-turn trajectory sweeping far across the screen!
     // =========================================================================
     {
       planeEuler: [0.02, 0.0, -0.04],
-      startAngle: -1.72,
-      turns: 0.94,
+      startAngle: -1.78,
+      turns: 1.62,
       chirality: 1,
       rStart: 3.16,
-      rEnd: 38.0,
-      heightStart: 2.1,
-      heightEnd: 13.8,
+      rEnd: 56.0,
+      heightStart: 1.45,
+      heightEnd: 7.6,
       outerTiltDeg: 87,
       innerTiltDeg: 18,
-      yOuter: -2.6,
-      yMidLift: -0.9,
-      yWaveAmp: 0.36,
-      yWaveFreq: 1.3,
+      segments: 260,
+      heightSegs: 8,
+      yOuter: -2.4,
+      yMidLift: -0.7,
+      yWaveAmp: 0.42,
+      yWaveFreq: 1.4,
       yWavePhase: 0.4,
-      spiralPower: 1.09,
-      arcUnitScale: 24.0,
+      spiralPower: 1.06,
+      arcUnitScale: 22.0,
       tex: textures.masterHero,
-      infallSpeed: 0.11,
-      texScaleU: 0.62,
-      opacity: 0.96,
-      borderGlow: 0.34,
-      waveAmp: 0.30,
+      infallSpeed: 0.12,
+      texScaleU: 0.64,
+      opacity: 0.95,
+      borderGlow: 0.30,
+      waveAmp: 0.32,
       waveFreq: 1.3,
-      waveSpeed: 0.85,
+      waveSpeed: 0.88,
       phase: 0.2,
-      tint: new THREE.Color('#fff0ce'),
+      tint: new THREE.Color('#fff1d2'),
       targetGroup: outerHeroGroup,
-      spinSpeed: 0.032,
-      precessRate: [0.010, 0.012, 0.008],
+      spinSpeed: 0.036,
+      precessRate: [0.011, 0.014, 0.009],
       nutateAmp: [0.05, 0.04, 0.05],
-      nutateFreq: [0.18, 0.16, 0.15]
+      nutateFreq: [0.19, 0.16, 0.15]
     },
 
     // =========================================================================
-    // TIER 1 — MASTER HERO RIBBON #2: THE GRAND CROSS-OBLIQUE SOVEREIGN CURTAIN
-    // Massive height (12.4!), sweeping diagonally from upper-left across deep 3D space
-    // and plunging straight into the black hole from an orthogonal inclination!
+    // TIER 1 — MASTER HERO RIBBON #2: LONG CROSS-OBLIQUE SOVEREIGN CURTAIN
+    // Sleek majestic height (6.9), LONG 1.68-turn counter-swirling trajectory from upper-left!
     // =========================================================================
     {
       planeEuler: [0.54, 0.24, -0.74],
-      startAngle: -0.62,
-      turns: 0.98,
+      startAngle: -0.68,
+      turns: 1.68,
       chirality: -1,
       rStart: 3.18,
-      rEnd: 42.0,
-      heightStart: 1.9,
-      heightEnd: 12.4,
+      rEnd: 58.0,
+      heightStart: 1.35,
+      heightEnd: 6.9,
       outerTiltDeg: 84,
       innerTiltDeg: 16,
-      yOuter: 0.8,
+      segments: 260,
+      heightSegs: 8,
+      yOuter: 0.9,
       yMidLift: 0.65,
-      yWaveAmp: 0.52,
-      yWaveFreq: 1.5,
+      yWaveAmp: 0.56,
+      yWaveFreq: 1.6,
       yWavePhase: 2.1,
-      spiralPower: 1.12,
-      arcUnitScale: 24.0,
+      spiralPower: 1.08,
+      arcUnitScale: 22.0,
       tex: textures.masterHero,
-      infallSpeed: 0.125,
-      texScaleU: 0.64,
-      opacity: 0.86,
-      borderGlow: 0.28,
-      waveAmp: 0.38,
+      infallSpeed: 0.135,
+      texScaleU: 0.66,
+      opacity: 0.88,
+      borderGlow: 0.26,
+      waveAmp: 0.40,
       waveFreq: 1.4,
-      waveSpeed: 0.95,
+      waveSpeed: 0.98,
       phase: 2.4,
-      tint: new THREE.Color('#f4d89e'),
+      tint: new THREE.Color('#f7dfa8'),
       targetGroup: innerGroup,
-      spinSpeed: -0.038,
-      precessRate: [-0.016, 0.018, 0.014],
+      spinSpeed: -0.042,
+      precessRate: [-0.016, 0.019, 0.014],
       nutateAmp: [0.07, 0.06, 0.07],
       nutateFreq: [0.22, 0.19, 0.18]
     }
   ];
 
-  // TIER 2 (8 Medium Supporting Ribbons) + TIER 3 (24 Slender Fast Atmospheric Filaments)
+  // TIER 2 (16 Clear Medium Supporting Ribbons) + TIER 3 (32 Visible Bright Slender Fast Ribbons)
   const rng = createRng(20261205);
   const tintPalette = [
-    new THREE.Color('#e2be82'),
-    new THREE.Color('#d4ac6a'),
-    new THREE.Color('#c69956'),
-    new THREE.Color('#b88948'),
-    new THREE.Color('#ebd09a')
+    new THREE.Color('#f5dca8'),
+    new THREE.Color('#eccb92'),
+    new THREE.Color('#e2be80'),
+    new THREE.Color('#d8af6d'),
+    new THREE.Color('#fae6be')
   ];
 
-  const EXTRA_RIBBON_COUNT = 32;
+  const EXTRA_RIBBON_COUNT = 48;
   for (let i = 0; i < EXTRA_RIBBON_COUNT; i++) {
-    const u = (i + 0.35 + (rng() - 0.5) * 0.5) / EXTRA_RIBBON_COUNT;
-    const rx = (u - 0.5) * Math.PI * 1.48 + (rng() - 0.5) * 0.45;
-    const ry = i * 2.399963 + (rng() - 0.5) * 0.65;
-    const rz = (rng() - 0.5) * Math.PI * 1.38;
+    const u = (i + 0.35 + (rng() - 0.5) * 0.45) / EXTRA_RIBBON_COUNT;
+    const rx = (u - 0.5) * Math.PI * 1.52 + (rng() - 0.5) * 0.42;
+    const ry = i * 2.399963 + (rng() - 0.5) * 0.62;
+    const rz = (rng() - 0.5) * Math.PI * 1.42;
 
     const chirality = rng() < 0.5 ? 1 : -1;
-    const isTier2Medium = i < 8; // 8 medium supporting ribbons, 24 slender fast filaments!
-    const isHeroTex = isTier2Medium && i % 3 === 0;
+    const isTier2Medium = i < 16; // 16 medium ribbons + 32 bright slender ribbons = 48 supporting!
+    const isHeroTex = i % 4 === 0;
 
-    // Deliberately much smaller & subtler than Tier 1 Master Hero ribbons (12.4 - 13.8 height)!
-    const heightStart = isTier2Medium ? (0.65 + rng() * 0.35) : (0.30 + rng() * 0.25);
-    const heightEnd = isTier2Medium ? (3.2 + rng() * 1.8) : (1.1 + rng() * 1.4);
+    // Clearly visible & substantial while still distinctly subordinate to the 2 Master Hero ribbons!
+    const heightStart = isTier2Medium ? (0.85 + rng() * 0.38) : (0.52 + rng() * 0.32);
+    const heightEnd = isTier2Medium ? (3.5 + rng() * 1.8) : (1.9 + rng() * 1.4);
 
     const opacity = isTier2Medium
-      ? (0.36 + rng() * 0.14)
-      : (0.24 + rng() * 0.18);
+      ? (0.52 + rng() * 0.18)
+      : (0.44 + rng() * 0.22);
 
-    const rStart = 3.18 + rng() * 0.72;
-    const rEnd = 28.0 + rng() * 22.0;
-    const turns = 0.80 + rng() * 0.72;
-    const spinMag = isTier2Medium ? (0.055 + rng() * 0.065) : (0.085 + rng() * 0.115);
+    const rStart = 3.20 + rng() * 0.70;
+    const rEnd = 34.0 + rng() * 22.0;
+    const turns = isTier2Medium ? (1.05 + rng() * 0.58) : (0.95 + rng() * 0.65);
+    const spinMag = isTier2Medium ? (0.055 + rng() * 0.068) : (0.085 + rng() * 0.115);
 
     ribbonConfigs.push({
       planeEuler: [rx, ry, rz],
@@ -755,26 +758,28 @@ export function createEquationDiskSystem(textures) {
       rEnd,
       heightStart,
       heightEnd,
-      outerTiltDeg: 64 + rng() * 28,
+      outerTiltDeg: 66 + rng() * 26,
       innerTiltDeg: 10 + rng() * 22,
-      yOuter: (rng() - 0.5) * 5.6,
-      yMidLift: (rng() - 0.5) * 2.8,
-      yWaveAmp: 0.35 + rng() * 1.15,
+      segments: isTier2Medium ? 160 : 130,
+      heightSegs: isTier2Medium ? 6 : 4,
+      yOuter: (rng() - 0.5) * 6.0,
+      yMidLift: (rng() - 0.5) * 3.0,
+      yWaveAmp: 0.38 + rng() * 1.15,
       yWaveFreq: 1.1 + rng() * 1.7,
       yWavePhase: rng() * Math.PI * 2,
-      spiralPower: 0.98 + rng() * 0.26,
-      arcUnitScale: isHeroTex ? (17.0 + rng() * 4.0) : (15.0 + rng() * 7.0),
+      spiralPower: 0.98 + rng() * 0.24,
+      arcUnitScale: isHeroTex ? (17.0 + rng() * 4.0) : (16.0 + rng() * 6.0),
       tex: isHeroTex ? textures.heroRibbon : textures.denseTapestry,
-      infallSpeed: isTier2Medium ? (0.14 + rng() * 0.14) : (0.18 + rng() * 0.20),
-      texScaleU: isHeroTex ? (0.50 + rng() * 0.15) : (0.68 + rng() * 0.24),
+      infallSpeed: isTier2Medium ? (0.15 + rng() * 0.14) : (0.19 + rng() * 0.21),
+      texScaleU: isHeroTex ? (0.50 + rng() * 0.16) : (0.68 + rng() * 0.24),
       opacity,
-      borderGlow: isTier2Medium ? (0.10 + rng() * 0.08) : (0.12 + rng() * 0.10),
+      borderGlow: isTier2Medium ? (0.16 + rng() * 0.10) : (0.18 + rng() * 0.12),
       waveAmp: 0.34 + rng() * 0.65,
       waveFreq: 1.1 + rng() * 1.5,
       waveSpeed: 0.85 + rng() * 1.15,
       phase: rng() * Math.PI * 2,
       tint: tintPalette[Math.floor(rng() * tintPalette.length)],
-      targetGroup: isTier2Medium && i < 3 ? outerHeroGroup : innerGroup,
+      targetGroup: isTier2Medium && i < 5 ? outerHeroGroup : innerGroup,
       spinSpeed: chirality * spinMag,
       precessRate: [
         (rng() - 0.5) * 0.095,
