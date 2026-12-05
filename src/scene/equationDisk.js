@@ -143,9 +143,10 @@ const streamFragmentShader = /* glsl */ `
   ${SHARED_GLSL}
 
   void main() {
-    // Keep pure black event horizon shadow crisp and unobstructed
+    // Keep pure obsidian black event horizon shadow clean from EVERY 3D direction
+    // and smoothly taper convergence energy where 16 multi-directional ribbons meet the photon ring
     float distToBh = length(vWorldPos - uBhPos);
-    float innerShadowGuard = smoothstep(uShadowRadius * 0.97, uShadowRadius * 1.12, distToBh);
+    float innerShadowGuard = smoothstep(uShadowRadius * 0.98, uShadowRadius * 1.32, distToBh);
     if (innerShadowGuard < 0.005) discard;
 
     // Continuous inward gravitational flow along each vertical spiral curtain
@@ -182,18 +183,18 @@ const streamFragmentShader = /* glsl */ `
     float hairline = (topHairline + botHairline) * shardMask;
 
     // Smooth entry from outer space & luminous compression into the golden photon funnel
-    float outerFade = smoothstep(1.0, 0.84, vStreamT);
-    float innerFade = smoothstep(0.0, 0.05, vStreamT);
+    float outerFade = smoothstep(1.0, 0.82, vStreamT);
+    float innerFade = smoothstep(0.0, 0.06, vStreamT);
     float endEnvelope = outerFade * innerFade * innerShadowGuard;
 
-    // Thermal heating: rich antique bronze-gold outside -> glowing champagne-white near core
-    float infallHeat = exp(-max(0.0, distToBh - uShadowRadius) * 0.21);
+    // Thermal heating: antique bronze-gold in deep space -> glowing champagne-white near core
+    float infallHeat = exp(-max(0.0, distToBh - uShadowRadius) * 0.22);
     vec3 colHot = vec3(1.0, 0.96, 0.87);
-    vec3 col = mix(uTint, colHot, clamp(infallHeat * 0.82 + tex.a * 0.24, 0.0, 1.0));
+    vec3 col = mix(uTint, colHot, clamp(infallHeat * 0.78 + tex.a * 0.22, 0.0, 1.0));
 
     // Close camera soft clip
     float camDist = length(vWorldPos - cameraPosition);
-    float nearFade = smoothstep(1.2, 3.8, camDist);
+    float nearFade = smoothstep(1.5, 4.4, camDist);
 
     // Event horizon shadow occlusion for ribbons passing behind the black hole
     float bhMask = computeBhOcclusion(vWorldPos, cameraPosition, uBhPos, uShadowRadius);
@@ -204,9 +205,9 @@ const streamFragmentShader = /* glsl */ `
     float alpha = (eqAlpha + hairline + crackGlow * edgeV * 0.50) * endEnvelope * nearFade * bhMask * infallPulse;
     if (alpha < 0.003) discard;
 
-    float funnelBoost = 0.94 + 0.86 * infallHeat;
+    float funnelBoost = 0.90 + 0.65 * infallHeat;
     vec3 eqRgb = col * tex.rgb * eqAlpha * funnelBoost;
-    vec3 borderRgb = vec3(1.0, 0.90, 0.70) * hairline * (0.72 + 0.75 * infallHeat);
+    vec3 borderRgb = vec3(1.0, 0.90, 0.70) * hairline * (0.68 + 0.65 * infallHeat);
     vec3 crackRgb = vec3(1.0, 0.86, 0.60) * crackGlow * edgeV * (0.35 + tex.a);
 
     vec3 outRgb = (eqRgb + borderRgb + crackRgb) * endEnvelope * nearFade * bhMask * infallPulse;
@@ -220,23 +221,20 @@ function smoothstepJS(edge0, edge1, x) {
 }
 
 /**
- * Builds a STANDING VERTICAL 3D SPIRAL CURTAIN RIBBON!
- * - On the outer & mid sweep, the ribbon stands UPRIGHT/VERTICAL (`outerTilt` ~ 78°–89°),
- *   so in Edge View you see the full dramatic vertical face & graceful U-turn folds
- *   (matching both reference screenshots!).
- * - As the ribbon spirals inward toward the black hole (t -> 0), it smoothly twists &
- *   narrows (`innerTilt` ~ 12°–28°) to fold seamlessly into the glowing golden photon funnel!
+ * Builds a STANDING VERTICAL 3D SPIRAL CURTAIN RIBBON in its own orbital plane.
+ * Placing each ribbon inside a 3D-oriented pivot group allows ribbons to pour into
+ * the black hole from ALL 3D directions (equatorial, oblique, polar-waterfall, crossed planes)!
  */
 function buildVerticalSpiralRibbonGeometry({
-  rStart = 3.12,
+  rStart = 3.16,
   rEnd = 40.0,
   turns = 1.05,
   startAngle = 0,
-  heightStart = 1.2,
+  heightStart = 1.15,
   heightEnd = 7.0,
-  outerTiltDeg = 85,   // ~85 deg = standing vertical wall!
-  innerTiltDeg = 18,   // folds smoothly into accretion funnel near core
-  segments = 240,
+  outerTiltDeg = 85,
+  innerTiltDeg = 18,
+  segments = 220,
   heightSegs = 8,
   yOuter = 0.0,
   yMidLift = 0.0,
@@ -253,11 +251,10 @@ function buildVerticalSpiralRibbonGeometry({
   let cumLen = 0;
 
   for (let i = 0; i <= segments; i++) {
-    const t = i / segments; // 0 = sucked into photon ring, 1 = far outer space
+    const t = i / segments;
     const angle = startAngle + t * turns * Math.PI * 2;
     const r = rStart * Math.pow(rEnd / rStart, Math.pow(t, spiralPower));
 
-    // Graceful 3D vertical elevation curve that funnels cleanly into y = 0 at the singularity
     const funnelFlat = smoothstepJS(0.0, 0.28, t);
     const y = (yOuter * Math.pow(t, 1.25) + yMidLift * Math.sin(t * Math.PI)) * funnelFlat;
 
@@ -287,10 +284,8 @@ function buildVerticalSpiralRibbonGeometry({
     const pPrev = spine[Math.max(0, i - 1)].pos;
     const pNext = spine[Math.min(segments, i + 1)].pos;
 
-    // Curve tangent pointing from inner (t=0) outward (t=1)
     tangent.subVectors(pNext, pPrev).normalize();
 
-    // Horizontal normal perpendicular to curve tangent
     radialPerp.crossVectors(worldUp, tangent);
     if (radialPerp.lengthSq() < 1e-6) {
       radialPerp.set(1, 0, 0);
@@ -298,25 +293,20 @@ function buildVerticalSpiralRibbonGeometry({
       radialPerp.normalize();
     }
 
-    // Orient radialPerp outward away from black hole center
     const radialXZ = new THREE.Vector3(p.pos.x, 0, p.pos.z);
     if (radialXZ.lengthSq() > 1e-6 && radialPerp.dot(radialXZ) < 0) {
       radialPerp.negate();
     }
 
-    // Upright vertical axis perpendicular to both tangent and radialPerp (points toward +Y!)
     vertPerp.crossVectors(tangent, radialPerp).normalize();
     if (vertPerp.y < 0) {
       vertPerp.negate();
     }
 
-    // Smooth twist from flat-ish inner funnel (innerTilt) -> tall standing vertical curtain (outerTilt)!
     const tilt = THREE.MathUtils.lerp(innerTilt, outerTilt, smoothstepJS(0.0, 0.36, p.t));
     const cosT = Math.cos(tilt);
     const sinT = Math.sin(tilt);
 
-    // Note: -cosT on radialPerp puts v=1 (top of glyphs) on the inner/upper edge when flat,
-    // and +sinT on vertPerp puts v=1 (top of glyphs) at +Y top when standing vertically!
     extrudeDir
       .set(0, 0, 0)
       .addScaledVector(radialPerp, -cosT)
@@ -324,7 +314,7 @@ function buildVerticalSpiralRibbonGeometry({
       .normalize();
 
     for (let j = 0; j <= heightSegs; j++) {
-      const v = j / heightSegs; // 0 = bottom edge (-Y), 1 = top edge (+Y)
+      const v = j / heightSegs;
       const offset = (v - 0.5) * 2.0 * p.halfH;
 
       const vx = p.pos.x + extrudeDir.x * offset;
@@ -332,7 +322,6 @@ function buildVerticalSpiralRibbonGeometry({
       const vz = p.pos.z + extrudeDir.z * offset;
 
       positions.push(vx, vy, vz);
-      // uv.y = v so v=1 (+Y top of standing vertical curtain) maps to top of glyphs & crisp upper hairline!
       uvs.push(p.t, v);
       streamTs.push(p.t);
       arcUs.push(p.arcLen / arcUnitScale);
@@ -361,11 +350,11 @@ function buildVerticalSpiralRibbonGeometry({
 }
 
 /**
- * Crisp Floating 3D Equation Sprites spiraling INWARD along the vertical ribbon streams
+ * Multi-directional 3D Floating Equation Sprites spiraling INWARD along ALL inclined 3D planes!
  */
-function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
+function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers) {
   const rng = createRng(8844);
-  const count = 210;
+  const count = 260;
   const baseQuad = new THREE.PlaneGeometry(1, 0.42);
   const geom = new THREE.InstancedBufferGeometry();
   geom.index = baseQuad.index;
@@ -374,25 +363,33 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
 
   const streamData = new Float32Array(count * 4);
   const spriteMeta = new Float32Array(count * 4);
+  const planeAngles = new Float32Array(count * 3); // rx, ry, rz matching our 3D multi-directional planes
 
   for (let i = 0; i < count; i++) {
     const phase = rng();
-    const arm = Math.floor(rng() * 4);
-    const baseAngle = -0.55 + (arm / 4) * Math.PI * 2 + (rng() - 0.5) * 0.55;
-    const infallRate = 0.026 + rng() * 0.024;
-    const ySpread = (rng() - 0.5) * 3.4;
+    const planeIdx = Math.floor(rng() * planeEulers.length);
+    const pe = planeEulers[planeIdx];
+
+    const baseAngle = rng() * Math.PI * 2;
+    const infallRate = 0.025 + rng() * 0.025;
+    const ySpread = (rng() - 0.5) * 3.0;
 
     streamData[i * 4] = phase;
     streamData[i * 4 + 1] = baseAngle;
     streamData[i * 4 + 2] = infallRate;
     streamData[i * 4 + 3] = ySpread;
 
+    // Slight per-particle jitter around its host plane's 3D orientation
+    planeAngles[i * 3] = pe[0] + (rng() - 0.5) * 0.14;
+    planeAngles[i * 3 + 1] = pe[1] + (rng() - 0.5) * 0.14;
+    planeAngles[i * 3 + 2] = pe[2] + (rng() - 0.5) * 0.14;
+
     const tileIdx = Math.floor(rng() * (spriteAtlas.cols * spriteAtlas.rows));
     const col = tileIdx % spriteAtlas.cols;
     const row = Math.floor(tileIdx / spriteAtlas.cols);
 
-    const scale = 0.58 + rng() * 1.15;
-    const opacity = 0.38 + rng() * 0.60;
+    const scale = 0.56 + rng() * 1.12;
+    const opacity = 0.34 + rng() * 0.58;
 
     spriteMeta[i * 4] = col;
     spriteMeta[i * 4 + 1] = row;
@@ -402,6 +399,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
 
   geom.setAttribute('aStream', new THREE.InstancedBufferAttribute(streamData, 4));
   geom.setAttribute('aMeta', new THREE.InstancedBufferAttribute(spriteMeta, 4));
+  geom.setAttribute('aPlaneRot', new THREE.InstancedBufferAttribute(planeAngles, 3));
   geom.instanceCount = count;
 
   const material = new THREE.ShaderMaterial({
@@ -418,6 +416,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
     vertexShader: /* glsl */ `
       attribute vec4 aStream;
       attribute vec4 aMeta;
+      attribute vec3 aPlaneRot;
 
       uniform float uTime;
       uniform float uSpeed;
@@ -430,15 +429,33 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
       varying float vOpacity;
       varying float vLife;
 
+      // Rotate a 3D point by XYZ Euler angles so sprites plunge from every 3D direction!
+      vec3 rotateEulerXYZ(vec3 p, vec3 e) {
+        float cx = cos(e.x), sx = sin(e.x);
+        float cy = cos(e.y), sy = sin(e.y);
+        float cz = cos(e.z), sz = sin(e.z);
+
+        // X
+        p = vec3(p.x, p.y * cx - p.z * sx, p.y * sx + p.z * cx);
+        // Y
+        p = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+        // Z
+        p = vec3(p.x * cz - p.y * sz, p.x * sz + p.y * cz, p.z);
+        return p;
+      }
+
       void main() {
         float life = 1.0 - fract(aStream.x + uTime * uSpeed * aStream.z);
         vLife = life;
 
-        float r = 3.4 * pow(34.0 / 3.4, pow(max(1e-4, life), 1.12));
-        float spiralAngle = aStream.y + life * 6.2;
+        float r = 3.5 * pow(34.0 / 3.5, pow(max(1e-4, life), 1.12));
+        float spiralAngle = aStream.y + life * 5.8;
 
         float y = aStream.w * smoothstep(0.0, 0.42, life) + sin(uTime * 0.8 + aStream.y * 3.0) * 0.10 * life;
-        vec3 localCenter = vec3(r * sin(spiralAngle), y, r * cos(spiralAngle));
+        vec3 planePos = vec3(r * sin(spiralAngle), y, r * cos(spiralAngle));
+
+        // Transform into the sprite's 3D inclined infall plane
+        vec3 localCenter = rotateEulerXYZ(planePos, aPlaneRot);
 
         float tearAmt = (uProximity > 0.001 ? pow(uProximity, 1.5) : 0.0) * uShatter;
         if (tearAmt > 0.001) {
@@ -485,7 +502,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
 
       void main() {
         float distToBh = length(vWorldPos - uBhPos);
-        float innerGuard = smoothstep(uShadowRadius * 1.02, uShadowRadius * 1.25, distToBh);
+        float innerGuard = smoothstep(uShadowRadius * 1.04, uShadowRadius * 1.32, distToBh);
         if (innerGuard < 0.01) discard;
 
         vec2 uv = vUv;
@@ -500,7 +517,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
         if (tex.a < 0.02) discard;
 
         float camDist = length(vWorldPos - cameraPosition);
-        float nearFade = smoothstep(1.6, 4.4, camDist);
+        float nearFade = smoothstep(1.8, 4.6, camDist);
         float bhMask = computeBhOcclusion(vWorldPos, cameraPosition, uBhPos, uShadowRadius);
 
         float heat = exp(-vLife * 3.8);
@@ -509,7 +526,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
         float alpha = tex.a * vOpacity * nearFade * bhMask * innerGuard;
         if (alpha < 0.004) discard;
 
-        gl_FragColor = vec4(col * tex.rgb * alpha * (1.15 + 0.45 * heat), alpha);
+        gl_FragColor = vec4(col * tex.rgb * alpha * (1.12 + 0.42 * heat), alpha);
       }
     `,
     transparent: true,
@@ -524,7 +541,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
 }
 
 export function createEquationDiskSystem(textures) {
-  // Diagonal Gargantua tilt (~22 deg bottom-left to top-right)
+  // Primary Gargantua diagonal tilt (~22 deg bottom-left to top-right)
   const rootGroup = new THREE.Group();
   rootGroup.rotation.z = 0.39;
 
@@ -574,20 +591,23 @@ export function createEquationDiskSystem(textures) {
   }
 
   // ============================================================================
-  // 11 LAYERED STANDING-VERTICAL 3D SPIRAL CURTAINS (matching user's 2 reference screenshots!)
-  // Every ribbon stands UPRIGHT/VERTICAL on its sweeping outer & mid curves (showing full
-  // broad readable equation faces & dramatic curved U-turn folds!) and smoothly twists &
-  // funnels straight INTO the black hole photon ring!
+  // 16 MULTI-DIRECTIONAL 3D VERTICAL SPIRAL CURTAINS POURING INTO THE BLACK HOLE
+  // FROM EVERY DIRECTION IN 3D SPACE!
+  // - Plane A (Equatorial Gargantua Anchor): sweeping bottom-right foreground + diagonal core streams
+  // - Plane B (Cross-Oblique Upper-Left -> Lower-Right): plunging dramatically from upper-left sky!
+  // - Plane C (Steep Polar Waterfall): arcing down from overhead zenith & rising from deep nadir!
+  // - Plane D (Counter-Oblique Upper-Right & Crossed Deep Planes): full spherical 3D cosmic sculpture!
   // ============================================================================
   const ribbonConfigs = [
-    // 1. FOREGROUND HERO VERTICAL CURTAIN: sweeps tall & upright across bottom-right foreground!
+    // --- GROUP A: PRIMARY GARGANTUA EQUATORIAL PLANE (0, 0, 0) ---
     {
+      planeEuler: [0, 0, 0],
       startAngle: -1.78,
       turns: 0.96,
       rStart: 3.18,
       rEnd: 35.0,
       heightStart: 1.15,
-      heightEnd: 6.4,
+      heightEnd: 6.2,
       outerTiltDeg: 88,
       innerTiltDeg: 18,
       yOuter: -2.4,
@@ -597,21 +617,20 @@ export function createEquationDiskSystem(textures) {
       tex: textures.heroRibbon,
       infallSpeed: 0.115,
       texScaleU: 0.56,
-      opacity: 0.94,
-      borderGlow: 0.30,
+      opacity: 0.88,
+      borderGlow: 0.26,
       tint: new THREE.Color('#f4dca8'),
       targetGroup: outerHeroGroup,
       rotSpeed: 0.008
     },
-
-    // 2. PRIMARY TALL VERTICAL SPIRAL WALL A (sweeps from lower-left -> loops U-turn upper-right -> into core!)
     {
+      planeEuler: [0, 0, 0],
       startAngle: -0.52,
-      turns: 1.08,
-      rStart: 3.12,
+      turns: 1.06,
+      rStart: 3.14,
       rEnd: 42.0,
-      heightStart: 1.65,
-      heightEnd: 9.8,
+      heightStart: 1.55,
+      heightEnd: 9.2,
       outerTiltDeg: 84,
       innerTiltDeg: 14,
       yOuter: -0.7,
@@ -621,241 +640,362 @@ export function createEquationDiskSystem(textures) {
       tex: textures.denseTapestry,
       infallSpeed: 0.135,
       texScaleU: 0.72,
-      opacity: 0.82,
-      borderGlow: 0.16,
+      opacity: 0.74,
+      borderGlow: 0.15,
       tint: new THREE.Color('#e0be82'),
       targetGroup: innerGroup,
       rotSpeed: 0.010
     },
-
-    // 3. PRIMARY TALL VERTICAL SPIRAL WALL B (180° twin sweeping up-right & around back into core!)
     {
+      planeEuler: [0, 0, 0],
       startAngle: -0.52 + Math.PI,
-      turns: 1.10,
-      rStart: 3.12,
-      rEnd: 44.0,
-      heightStart: 1.65,
-      heightEnd: 9.8,
+      turns: 1.08,
+      rStart: 3.14,
+      rEnd: 43.0,
+      heightStart: 1.55,
+      heightEnd: 9.0,
       outerTiltDeg: 84,
       innerTiltDeg: 14,
-      yOuter: 1.8,
-      yMidLift: -0.55,
+      yOuter: 1.6,
+      yMidLift: -0.5,
       spiralPower: 1.14,
       arcUnitScale: 21.0,
       tex: textures.denseTapestry,
       infallSpeed: 0.132,
       texScaleU: 0.72,
-      opacity: 0.78,
-      borderGlow: 0.15,
+      opacity: 0.70,
+      borderGlow: 0.14,
       tint: new THREE.Color('#d6b072'),
       targetGroup: innerGroup,
       rotSpeed: 0.010
     },
-
-    // 4. MID-WIDTH VERTICAL RIBBON C (sleek curved vertical strip sweeping across middle-right space!)
     {
-      startAngle: 0.22,
-      turns: 1.18,
-      rStart: 3.14,
-      rEnd: 35.0,
-      heightStart: 0.95,
-      heightEnd: 4.5,
+      planeEuler: [0, 0, 0],
+      startAngle: 0.25,
+      turns: 1.16,
+      rStart: 3.15,
+      rEnd: 34.0,
+      heightStart: 0.9,
+      heightEnd: 4.3,
       outerTiltDeg: 87,
       innerTiltDeg: 20,
-      yOuter: -1.35,
-      yMidLift: -0.5,
+      yOuter: -1.3,
+      yMidLift: -0.45,
       spiralPower: 1.12,
       arcUnitScale: 18.0,
       tex: textures.denseTapestry,
       infallSpeed: 0.165,
       texScaleU: 0.78,
-      opacity: 0.66,
-      borderGlow: 0.18,
+      opacity: 0.58,
+      borderGlow: 0.16,
       tint: new THREE.Color('#e6c58b'),
       targetGroup: innerGroup,
       rotSpeed: 0.013
     },
-
-    // 5. MID-WIDTH VERTICAL RIBBON D (opposite twin)
     {
-      startAngle: 0.22 + Math.PI,
-      turns: 1.18,
-      rStart: 3.14,
-      rEnd: 35.0,
-      heightStart: 0.95,
-      heightEnd: 4.3,
-      outerTiltDeg: 87,
-      innerTiltDeg: 20,
-      yOuter: 1.45,
-      yMidLift: 0.55,
-      spiralPower: 1.12,
-      arcUnitScale: 18.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.162,
-      texScaleU: 0.78,
-      opacity: 0.62,
-      borderGlow: 0.16,
-      tint: new THREE.Color('#cfa86a'),
-      targetGroup: innerGroup,
-      rotSpeed: 0.013
-    },
-
-    // 6. HIGH-ELEVATION VERTICAL CURTAIN E (sweeps gracefully above the equatorial plane)
-    {
-      startAngle: 0.98,
-      turns: 1.04,
-      rStart: 3.20,
-      rEnd: 39.0,
-      heightStart: 1.1,
-      heightEnd: 5.6,
-      outerTiltDeg: 80,
-      innerTiltDeg: 18,
-      yOuter: 3.1,
-      yMidLift: 1.5,
-      spiralPower: 1.15,
-      arcUnitScale: 20.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.145,
-      texScaleU: 0.74,
-      opacity: 0.52,
-      borderGlow: 0.14,
-      tint: new THREE.Color('#d8b375'),
-      targetGroup: innerGroup,
-      rotSpeed: 0.011
-    },
-
-    // 7. LOW-ELEVATION VERTICAL CURTAIN F (sweeps gracefully below the equatorial plane)
-    {
-      startAngle: 0.98 + Math.PI,
-      turns: 1.04,
-      rStart: 3.20,
-      rEnd: 39.0,
-      heightStart: 1.1,
-      heightEnd: 5.4,
-      outerTiltDeg: 80,
-      innerTiltDeg: 18,
-      yOuter: -2.9,
-      yMidLift: -1.35,
-      spiralPower: 1.15,
-      arcUnitScale: 20.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.145,
-      texScaleU: 0.74,
-      opacity: 0.50,
-      borderGlow: 0.14,
-      tint: new THREE.Color('#cca566'),
-      targetGroup: innerGroup,
-      rotSpeed: 0.011
-    },
-
-    // 8. SLENDER FAST VERTICAL STREAM G (crisp thin high-speed stream weaving around the mid-field)
-    {
+      planeEuler: [0, 0, 0],
       startAngle: -1.15,
-      turns: 1.32,
-      rStart: 3.08,
-      rEnd: 31.0,
+      turns: 1.26,
+      rStart: 3.10,
+      rEnd: 30.0,
       heightStart: 0.65,
-      heightEnd: 2.6,
+      heightEnd: 2.5,
       outerTiltDeg: 89,
       innerTiltDeg: 22,
-      yOuter: 0.55,
-      yMidLift: 0.8,
+      yOuter: 0.5,
+      yMidLift: 0.75,
       spiralPower: 1.08,
       arcUnitScale: 16.0,
       tex: textures.denseTapestry,
       infallSpeed: 0.21,
       texScaleU: 0.85,
-      opacity: 0.58,
-      borderGlow: 0.22,
+      opacity: 0.54,
+      borderGlow: 0.18,
       tint: new THREE.Color('#ebd09c'),
       targetGroup: innerGroup,
       rotSpeed: 0.016
     },
 
-    // 9. SLENDER FAST VERTICAL STREAM H (180° twin)
+    // --- GROUP B: CROSS-OBLIQUE PLANE (plunging diagonally from UPPER-LEFT -> LOWER-RIGHT!) ---
     {
-      startAngle: -1.15 + Math.PI,
-      turns: 1.32,
-      rStart: 3.08,
-      rEnd: 31.0,
-      heightStart: 0.65,
-      heightEnd: 2.5,
-      outerTiltDeg: 89,
-      innerTiltDeg: 22,
-      yOuter: -0.65,
-      yMidLift: -0.75,
-      spiralPower: 1.08,
-      arcUnitScale: 16.0,
+      planeEuler: [0.56, 0.24, -0.82],
+      startAngle: -0.65,
+      turns: 0.98,
+      rStart: 3.20,
+      rEnd: 40.0,
+      heightStart: 1.2,
+      heightEnd: 7.4,
+      outerTiltDeg: 84,
+      innerTiltDeg: 18,
+      yOuter: 0.6,
+      yMidLift: 0.5,
+      spiralPower: 1.14,
+      arcUnitScale: 20.0,
       tex: textures.denseTapestry,
-      infallSpeed: 0.205,
-      texScaleU: 0.85,
-      opacity: 0.54,
-      borderGlow: 0.20,
-      tint: new THREE.Color('#d8b578'),
+      infallSpeed: 0.145,
+      texScaleU: 0.72,
+      opacity: 0.68,
+      borderGlow: 0.16,
+      tint: new THREE.Color('#e2c187'),
       targetGroup: innerGroup,
-      rotSpeed: 0.016
+      rotSpeed: -0.011
+    },
+    {
+      planeEuler: [0.56, 0.24, -0.82],
+      startAngle: -0.65 + Math.PI,
+      turns: 0.98,
+      rStart: 3.20,
+      rEnd: 39.0,
+      heightStart: 1.2,
+      heightEnd: 7.0,
+      outerTiltDeg: 84,
+      innerTiltDeg: 18,
+      yOuter: -0.7,
+      yMidLift: -0.45,
+      spiralPower: 1.14,
+      arcUnitScale: 20.0,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.142,
+      texScaleU: 0.72,
+      opacity: 0.62,
+      borderGlow: 0.15,
+      tint: new THREE.Color('#d2ab6c'),
+      targetGroup: innerGroup,
+      rotSpeed: -0.011
+    },
+    {
+      planeEuler: [0.64, -0.28, -0.92],
+      startAngle: 0.85,
+      turns: 1.08,
+      rStart: 3.22,
+      rEnd: 34.0,
+      heightStart: 0.85,
+      heightEnd: 4.2,
+      outerTiltDeg: 88,
+      innerTiltDeg: 22,
+      yOuter: 1.1,
+      yMidLift: 0.4,
+      spiralPower: 1.10,
+      arcUnitScale: 18.0,
+      tex: textures.heroRibbon,
+      infallSpeed: 0.16,
+      texScaleU: 0.56,
+      opacity: 0.60,
+      borderGlow: 0.20,
+      tint: new THREE.Color('#eed29d'),
+      targetGroup: outerHeroGroup,
+      rotSpeed: -0.014
     },
 
-    // 10. SECONDARY MARQUEE VERTICAL RIBBON I (adds extra rich foreground/midground readable formulas!)
+    // --- GROUP C: STEEP POLAR WATERFALL PLANE (arching from TOP ZENITH & BOTTOM NADIR into core!) ---
     {
-      startAngle: 1.42,
-      turns: 0.94,
+      planeEuler: [1.14, 0.42, 0.34],
+      startAngle: -0.20,
+      turns: 0.92,
+      rStart: 3.22,
+      rEnd: 38.0,
+      heightStart: 1.15,
+      heightEnd: 6.6,
+      outerTiltDeg: 82,
+      innerTiltDeg: 18,
+      yOuter: 0.8,
+      yMidLift: 0.6,
+      spiralPower: 1.15,
+      arcUnitScale: 20.0,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.155,
+      texScaleU: 0.74,
+      opacity: 0.62,
+      borderGlow: 0.16,
+      tint: new THREE.Color('#dfb97a'),
+      targetGroup: innerGroup,
+      rotSpeed: 0.012
+    },
+    {
+      planeEuler: [1.14, 0.42, 0.34],
+      startAngle: -0.20 + Math.PI,
+      turns: 0.92,
+      rStart: 3.22,
+      rEnd: 38.0,
+      heightStart: 1.15,
+      heightEnd: 6.4,
+      outerTiltDeg: 82,
+      innerTiltDeg: 18,
+      yOuter: -0.8,
+      yMidLift: -0.5,
+      spiralPower: 1.15,
+      arcUnitScale: 20.0,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.152,
+      texScaleU: 0.74,
+      opacity: 0.58,
+      borderGlow: 0.15,
+      tint: new THREE.Color('#cfa667'),
+      targetGroup: innerGroup,
+      rotSpeed: 0.012
+    },
+    {
+      planeEuler: [1.26, -0.52, -0.26],
+      startAngle: 1.35,
+      turns: 1.15,
+      rStart: 3.16,
+      rEnd: 31.0,
+      heightStart: 0.68,
+      heightEnd: 2.9,
+      outerTiltDeg: 88,
+      innerTiltDeg: 24,
+      yOuter: -0.6,
+      yMidLift: 0.7,
+      spiralPower: 1.09,
+      arcUnitScale: 16.0,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.215,
+      texScaleU: 0.84,
+      opacity: 0.54,
+      borderGlow: 0.20,
+      tint: new THREE.Color('#ecd09c'),
+      targetGroup: innerGroup,
+      rotSpeed: -0.017
+    },
+
+    // --- GROUP D: COUNTER-OBLIQUE & DEEP SPHERICAL CROSS-PLANES (UPPER-RIGHT, FAR-LEFT, FRONT-CROSS!) ---
+    {
+      planeEuler: [-0.66, 0.46, 0.70],
+      startAngle: 0.35,
+      turns: 0.96,
+      rStart: 3.22,
+      rEnd: 39.0,
+      heightStart: 1.1,
+      heightEnd: 6.8,
+      outerTiltDeg: 85,
+      innerTiltDeg: 18,
+      yOuter: 1.0,
+      yMidLift: -0.6,
+      spiralPower: 1.14,
+      arcUnitScale: 20.0,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.148,
+      texScaleU: 0.74,
+      opacity: 0.60,
+      borderGlow: 0.15,
+      tint: new THREE.Color('#d9b578'),
+      targetGroup: innerGroup,
+      rotSpeed: 0.011
+    },
+    {
+      planeEuler: [-0.66, 0.46, 0.70],
+      startAngle: 0.35 + Math.PI,
+      turns: 0.96,
+      rStart: 3.22,
+      rEnd: 38.0,
+      heightStart: 1.1,
+      heightEnd: 6.5,
+      outerTiltDeg: 85,
+      innerTiltDeg: 18,
+      yOuter: -1.0,
+      yMidLift: 0.55,
+      spiralPower: 1.14,
+      arcUnitScale: 20.0,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.145,
+      texScaleU: 0.74,
+      opacity: 0.54,
+      borderGlow: 0.14,
+      tint: new THREE.Color('#c89f60'),
+      targetGroup: innerGroup,
+      rotSpeed: 0.011
+    },
+    {
+      planeEuler: [0.42, -0.64, 0.54],
+      startAngle: -1.25,
+      turns: 1.10,
+      rStart: 3.18,
+      rEnd: 33.0,
+      heightStart: 0.85,
+      heightEnd: 3.8,
+      outerTiltDeg: 87,
+      innerTiltDeg: 20,
+      yOuter: -1.2,
+      yMidLift: 0.8,
+      spiralPower: 1.11,
+      arcUnitScale: 18.0,
+      tex: textures.denseTapestry,
+      infallSpeed: 0.185,
+      texScaleU: 0.80,
+      opacity: 0.52,
+      borderGlow: 0.17,
+      tint: new THREE.Color('#e4c389'),
+      targetGroup: innerGroup,
+      rotSpeed: -0.015
+    },
+    {
+      planeEuler: [-0.46, 0.34, -0.58],
+      startAngle: 1.65,
+      turns: 0.90,
       rStart: 3.30,
-      rEnd: 37.0,
+      rEnd: 36.0,
       heightStart: 0.9,
-      heightEnd: 4.6,
+      heightEnd: 4.5,
       outerTiltDeg: 88,
       innerTiltDeg: 18,
-      yOuter: -1.8,
-      yMidLift: 0.6,
+      yOuter: 1.5,
+      yMidLift: -0.5,
       spiralPower: 1.12,
       arcUnitScale: 19.0,
       tex: textures.heroRibbon,
-      infallSpeed: 0.125,
+      infallSpeed: 0.128,
       texScaleU: 0.58,
-      opacity: 0.60,
+      opacity: 0.56,
       borderGlow: 0.18,
-      tint: new THREE.Color('#e8ca94'),
+      tint: new THREE.Color('#ebd09b'),
       targetGroup: outerHeroGroup,
       rotSpeed: 0.009
     },
-
-    // 11. GRAND OUTER ATMOSPHERIC VERTICAL VEIL J (sweeping distant tall translucent scroll for deep scale!)
     {
-      startAngle: -0.05,
+      planeEuler: [0.92, 1.08, -0.44],
+      startAngle: -0.10,
       turns: 0.88,
-      rStart: 4.5,
-      rEnd: 50.0,
-      heightStart: 2.0,
-      heightEnd: 11.5,
-      outerTiltDeg: 74,
-      innerTiltDeg: 15,
-      yOuter: 0.6,
-      yMidLift: -0.9,
+      rStart: 4.2,
+      rEnd: 48.0,
+      heightStart: 1.8,
+      heightEnd: 10.2,
+      outerTiltDeg: 76,
+      innerTiltDeg: 16,
+      yOuter: 0.5,
+      yMidLift: -0.8,
       spiralPower: 1.18,
       arcUnitScale: 24.0,
       tex: textures.denseTapestry,
-      infallSpeed: 0.095,
+      infallSpeed: 0.098,
       texScaleU: 0.66,
-      opacity: 0.42,
+      opacity: 0.36,
       borderGlow: 0.10,
       tint: new THREE.Color('#c2995a'),
       targetGroup: outerHeroGroup,
-      rotSpeed: 0.007
+      rotSpeed: -0.007
     }
   ];
 
   const animatedStreams = [];
+  const uniquePlanes = [];
+
   for (const cfg of ribbonConfigs) {
     const geom = buildVerticalSpiralRibbonGeometry(cfg);
     const mesh = new THREE.Mesh(geom, makeStreamMaterial(cfg.tex, cfg));
     mesh.renderOrder = cfg.targetGroup === outerHeroGroup ? 3 : 2;
-    cfg.targetGroup.add(mesh);
+
+    // Host each ribbon inside its own 3D inclined orbital plane pivot!
+    const pivot = new THREE.Group();
+    pivot.rotation.set(cfg.planeEuler[0], cfg.planeEuler[1], cfg.planeEuler[2], 'XYZ');
+    pivot.add(mesh);
+    cfg.targetGroup.add(pivot);
+
     animatedStreams.push({ mesh, rotSpeed: cfg.rotSpeed });
+    uniquePlanes.push(cfg.planeEuler);
   }
 
-  // Crisp Floating 3D Equation Sprites spiraling inward along the ribbons
-  const sprites = buildInfallingEquationSprites(textures.spriteAtlas, sharedUniforms);
+  // Multi-directional 3D Floating Equation Sprites spiraling in along ALL 3D planes!
+  const sprites = buildInfallingEquationSprites(textures.spriteAtlas, sharedUniforms, uniquePlanes);
   innerGroup.add(sprites);
 
   return {
