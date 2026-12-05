@@ -77,6 +77,10 @@ const streamVertexShader = /* glsl */ `
   uniform float uSpeed;
   uniform float uProximity;
   uniform float uShatter;
+  uniform float uWaveAmp;
+  uniform float uWaveFreq;
+  uniform float uWaveSpeed;
+  uniform float uPhase;
 
   varying vec2 vUv;
   varying float vStreamT;
@@ -95,6 +99,17 @@ const streamVertexShader = /* glsl */ `
     vArcU = aArcU;
 
     vec3 pos = position;
+
+    // Live organic silk-ribbon undulation & gravitational flutter traveling inward along each ribbon!
+    float motionEnv = smoothstep(0.04, 0.35, aStreamT);
+    float tWave = uTime * uSpeed * uWaveSpeed;
+    float w1 = sin(aArcU * uWaveFreq + tWave + uPhase);
+    float w2 = cos(aArcU * (uWaveFreq * 1.73) - tWave * 0.72 + uPhase * 1.9);
+    float edgeFlutter = (uv.y - 0.5) * sin(aArcU * 2.1 + tWave * 1.35 + uPhase * 0.7);
+
+    vec3 radialXZ = normalize(vec3(pos.x, 0.0, pos.z) + vec3(0.0001, 0.0, 0.0));
+    pos.y += (w1 * 0.72 + w2 * 0.36) * uWaveAmp * motionEnv;
+    pos += radialXZ * ((w2 * 0.48 + edgeFlutter * 0.65) * uWaveAmp * motionEnv);
 
     // Tidal vertex fracturing as camera approaches the singularity
     float tearAmt = (uProximity > 0.001 ? pow(uProximity, 1.55) : 0.0) * uShatter;
@@ -136,6 +151,7 @@ const streamFragmentShader = /* glsl */ `
   uniform float uBorderGlow;
   uniform float uProximity;
   uniform float uShatter;
+  uniform float uPhase;
   uniform vec3 uTint;
   uniform vec3 uBhPos;
   uniform float uShadowRadius;
@@ -144,13 +160,13 @@ const streamFragmentShader = /* glsl */ `
 
   void main() {
     // Keep pure obsidian black event horizon shadow clean from EVERY 3D direction
-    // and smoothly taper convergence energy where 16 multi-directional ribbons meet the photon ring
+    // and smoothly balance convergence energy where 34 ribbons plunge into the core
     float distToBh = length(vWorldPos - uBhPos);
-    float innerShadowGuard = smoothstep(uShadowRadius * 0.98, uShadowRadius * 1.32, distToBh);
+    float innerShadowGuard = smoothstep(uShadowRadius * 1.01, uShadowRadius * 1.52, distToBh);
     if (innerShadowGuard < 0.005) discard;
 
     // Continuous inward gravitational flow along each vertical spiral curtain
-    float accelStretch = 1.0 + 0.42 * exp(-vStreamT * 5.0);
+    float accelStretch = 1.0 + 0.44 * exp(-vStreamT * 4.8);
     float flowU = vArcU * uTexScaleU * accelStretch + uTime * uSpeed * uInfallSpeed;
     vec2 sampleUv = vec2(fract(flowU), vUv.y);
 
@@ -176,38 +192,39 @@ const streamFragmentShader = /* glsl */ `
 
     vec4 tex = texture2D(uMap, sampleUv);
 
-    // Sleek crisp ribbon borders on top & bottom edges of the vertical curtain
+    // Sleek ribbon borders on top & bottom edges of the vertical curtain
     float edgeV = smoothstep(0.0, 0.03, vUv.y) * smoothstep(1.0, 0.97, vUv.y);
     float topHairline = uBorderGlow * exp(-abs(vUv.y - 0.985) * 85.0);
     float botHairline = (uBorderGlow * 0.55) * exp(-abs(vUv.y - 0.015) * 85.0);
     float hairline = (topHairline + botHairline) * shardMask;
 
     // Smooth entry from outer space & luminous compression into the golden photon funnel
-    float outerFade = smoothstep(1.0, 0.82, vStreamT);
+    float outerFade = smoothstep(1.0, 0.80, vStreamT);
     float innerFade = smoothstep(0.0, 0.06, vStreamT);
     float endEnvelope = outerFade * innerFade * innerShadowGuard;
 
     // Thermal heating: antique bronze-gold in deep space -> glowing champagne-white near core
     float infallHeat = exp(-max(0.0, distToBh - uShadowRadius) * 0.22);
     vec3 colHot = vec3(1.0, 0.96, 0.87);
-    vec3 col = mix(uTint, colHot, clamp(infallHeat * 0.78 + tex.a * 0.22, 0.0, 1.0));
+    vec3 col = mix(uTint, colHot, clamp(infallHeat * 0.74 + tex.a * 0.22, 0.0, 1.0));
 
     // Close camera soft clip
     float camDist = length(vWorldPos - cameraPosition);
-    float nearFade = smoothstep(1.5, 4.4, camDist);
+    float nearFade = smoothstep(1.6, 4.8, camDist);
 
     // Event horizon shadow occlusion for ribbons passing behind the black hole
     float bhMask = computeBhOcclusion(vWorldPos, cameraPosition, uBhPos, uShadowRadius);
 
-    float infallPulse = 0.93 + 0.07 * sin(vArcU * 1.5 + uTime * uSpeed * 2.2);
+    // Alive traveling luminance shimmer racing inward along the ribbon
+    float infallPulse = 0.86 + 0.14 * sin(vArcU * 1.7 + uTime * uSpeed * 2.6 + uPhase);
 
     float eqAlpha = tex.a * edgeV * uOpacity * shardMask;
     float alpha = (eqAlpha + hairline + crackGlow * edgeV * 0.50) * endEnvelope * nearFade * bhMask * infallPulse;
     if (alpha < 0.003) discard;
 
-    float funnelBoost = 0.90 + 0.65 * infallHeat;
+    float funnelBoost = 0.88 + 0.52 * infallHeat;
     vec3 eqRgb = col * tex.rgb * eqAlpha * funnelBoost;
-    vec3 borderRgb = vec3(1.0, 0.90, 0.70) * hairline * (0.68 + 0.65 * infallHeat);
+    vec3 borderRgb = vec3(1.0, 0.90, 0.70) * hairline * (0.65 + 0.58 * infallHeat);
     vec3 crackRgb = vec3(1.0, 0.86, 0.60) * crackGlow * edgeV * (0.35 + tex.a);
 
     vec3 outRgb = (eqRgb + borderRgb + crackRgb) * endEnvelope * nearFade * bhMask * infallPulse;
@@ -221,23 +238,26 @@ function smoothstepJS(edge0, edge1, x) {
 }
 
 /**
- * Builds a STANDING VERTICAL 3D SPIRAL CURTAIN RIBBON in its own orbital plane.
- * Placing each ribbon inside a 3D-oriented pivot group allows ribbons to pour into
- * the black hole from ALL 3D directions (equatorial, oblique, polar-waterfall, crossed planes)!
+ * Builds an organic STANDING VERTICAL 3D SPIRAL CURTAIN RIBBON with configurable chirality
+ * (clockwise or counter-clockwise swirl), organic 3D spine waves, and vertical-to-funnel twist.
  */
 function buildVerticalSpiralRibbonGeometry({
-  rStart = 3.16,
+  rStart = 3.2,
   rEnd = 40.0,
   turns = 1.05,
+  chirality = 1, // +1 or -1 for organic counter-swirling chaos
   startAngle = 0,
-  heightStart = 1.15,
-  heightEnd = 7.0,
-  outerTiltDeg = 85,
+  heightStart = 1.0,
+  heightEnd = 6.5,
+  outerTiltDeg = 84,
   innerTiltDeg = 18,
-  segments = 220,
-  heightSegs = 8,
+  segments = 160,
+  heightSegs = 6,
   yOuter = 0.0,
   yMidLift = 0.0,
+  yWaveAmp = 0.45,
+  yWaveFreq = 1.6,
+  yWavePhase = 0.0,
   spiralPower = 1.12,
   arcUnitScale = 20.0
 }) {
@@ -252,11 +272,12 @@ function buildVerticalSpiralRibbonGeometry({
 
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
-    const angle = startAngle + t * turns * Math.PI * 2;
+    const angle = startAngle + chirality * t * turns * Math.PI * 2;
     const r = rStart * Math.pow(rEnd / rStart, Math.pow(t, spiralPower));
 
     const funnelFlat = smoothstepJS(0.0, 0.28, t);
-    const y = (yOuter * Math.pow(t, 1.25) + yMidLift * Math.sin(t * Math.PI)) * funnelFlat;
+    const organicWave = yWaveAmp * Math.sin(t * Math.PI * 2.0 * yWaveFreq + yWavePhase) * t;
+    const y = (yOuter * Math.pow(t, 1.25) + yMidLift * Math.sin(t * Math.PI) + organicWave) * funnelFlat;
 
     const x = r * Math.sin(angle);
     const z = r * Math.cos(angle);
@@ -350,11 +371,11 @@ function buildVerticalSpiralRibbonGeometry({
 }
 
 /**
- * Multi-directional 3D Floating Equation Sprites spiraling INWARD along ALL inclined 3D planes!
+ * 380 Multi-directional 3D Floating Equation Sprites swirling & plunging from every 3D direction!
  */
-function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers) {
-  const rng = createRng(8844);
-  const count = 260;
+function buildInfallingEquationSprites(spriteAtlas, sharedUniforms) {
+  const rng = createRng(9933);
+  const count = 380;
   const baseQuad = new THREE.PlaneGeometry(1, 0.42);
   const geom = new THREE.InstancedBufferGeometry();
   geom.index = baseQuad.index;
@@ -363,33 +384,37 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers)
 
   const streamData = new Float32Array(count * 4);
   const spriteMeta = new Float32Array(count * 4);
-  const planeAngles = new Float32Array(count * 3); // rx, ry, rz matching our 3D multi-directional planes
+  const planeAngles = new Float32Array(count * 4); // rx, ry, rz, chirality
 
   for (let i = 0; i < count; i++) {
     const phase = rng();
-    const planeIdx = Math.floor(rng() * planeEulers.length);
-    const pe = planeEulers[planeIdx];
-
     const baseAngle = rng() * Math.PI * 2;
-    const infallRate = 0.025 + rng() * 0.025;
-    const ySpread = (rng() - 0.5) * 3.0;
+    const infallRate = 0.028 + rng() * 0.036;
+    const ySpread = (rng() - 0.5) * 3.8;
 
     streamData[i * 4] = phase;
     streamData[i * 4 + 1] = baseAngle;
     streamData[i * 4 + 2] = infallRate;
     streamData[i * 4 + 3] = ySpread;
 
-    // Slight per-particle jitter around its host plane's 3D orientation
-    planeAngles[i * 3] = pe[0] + (rng() - 0.5) * 0.14;
-    planeAngles[i * 3 + 1] = pe[1] + (rng() - 0.5) * 0.14;
-    planeAngles[i * 3 + 2] = pe[2] + (rng() - 0.5) * 0.14;
+    // 30% near primary equatorial belt, 70% organically scattered across ALL 3D spherical planes!
+    if (rng() < 0.30) {
+      planeAngles[i * 4] = (rng() - 0.5) * 0.35;
+      planeAngles[i * 4 + 1] = (rng() - 0.5) * 0.45;
+      planeAngles[i * 4 + 2] = (rng() - 0.5) * 0.35;
+    } else {
+      planeAngles[i * 4] = (rng() - 0.5) * Math.PI * 1.6;
+      planeAngles[i * 4 + 1] = (rng() - 0.5) * Math.PI * 2.0;
+      planeAngles[i * 4 + 2] = (rng() - 0.5) * Math.PI * 1.4;
+    }
+    planeAngles[i * 4 + 3] = rng() < 0.5 ? 1.0 : -1.0;
 
     const tileIdx = Math.floor(rng() * (spriteAtlas.cols * spriteAtlas.rows));
     const col = tileIdx % spriteAtlas.cols;
     const row = Math.floor(tileIdx / spriteAtlas.cols);
 
-    const scale = 0.56 + rng() * 1.12;
-    const opacity = 0.34 + rng() * 0.58;
+    const scale = 0.50 + rng() * 1.15;
+    const opacity = 0.30 + rng() * 0.58;
 
     spriteMeta[i * 4] = col;
     spriteMeta[i * 4 + 1] = row;
@@ -399,7 +424,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers)
 
   geom.setAttribute('aStream', new THREE.InstancedBufferAttribute(streamData, 4));
   geom.setAttribute('aMeta', new THREE.InstancedBufferAttribute(spriteMeta, 4));
-  geom.setAttribute('aPlaneRot', new THREE.InstancedBufferAttribute(planeAngles, 3));
+  geom.setAttribute('aPlaneRot', new THREE.InstancedBufferAttribute(planeAngles, 4));
   geom.instanceCount = count;
 
   const material = new THREE.ShaderMaterial({
@@ -416,7 +441,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers)
     vertexShader: /* glsl */ `
       attribute vec4 aStream;
       attribute vec4 aMeta;
-      attribute vec3 aPlaneRot;
+      attribute vec4 aPlaneRot;
 
       uniform float uTime;
       uniform float uSpeed;
@@ -429,17 +454,13 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers)
       varying float vOpacity;
       varying float vLife;
 
-      // Rotate a 3D point by XYZ Euler angles so sprites plunge from every 3D direction!
       vec3 rotateEulerXYZ(vec3 p, vec3 e) {
         float cx = cos(e.x), sx = sin(e.x);
         float cy = cos(e.y), sy = sin(e.y);
         float cz = cos(e.z), sz = sin(e.z);
 
-        // X
         p = vec3(p.x, p.y * cx - p.z * sx, p.y * sx + p.z * cx);
-        // Y
         p = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
-        // Z
         p = vec3(p.x * cz - p.y * sz, p.x * sz + p.y * cz, p.z);
         return p;
       }
@@ -448,14 +469,19 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers)
         float life = 1.0 - fract(aStream.x + uTime * uSpeed * aStream.z);
         vLife = life;
 
-        float r = 3.5 * pow(34.0 / 3.5, pow(max(1e-4, life), 1.12));
-        float spiralAngle = aStream.y + life * 5.8;
+        float r = 3.6 * pow(36.0 / 3.6, pow(max(1e-4, life), 1.12));
+        float spiralAngle = aStream.y + aPlaneRot.w * (life * 6.2 - uTime * uSpeed * 0.14);
 
-        float y = aStream.w * smoothstep(0.0, 0.42, life) + sin(uTime * 0.8 + aStream.y * 3.0) * 0.10 * life;
+        float y = aStream.w * smoothstep(0.0, 0.42, life) + sin(uTime * 1.1 + aStream.y * 3.0) * 0.18 * life;
         vec3 planePos = vec3(r * sin(spiralAngle), y, r * cos(spiralAngle));
 
-        // Transform into the sprite's 3D inclined infall plane
-        vec3 localCenter = rotateEulerXYZ(planePos, aPlaneRot);
+        // Gentle live 3D precession of sprite orbital plane
+        vec3 liveEuler = aPlaneRot.xyz + vec3(
+          sin(uTime * uSpeed * 0.18 + aStream.y) * 0.12,
+          uTime * uSpeed * 0.04 * aPlaneRot.w,
+          cos(uTime * uSpeed * 0.15 + aStream.x * 6.0) * 0.12
+        );
+        vec3 localCenter = rotateEulerXYZ(planePos, liveEuler);
 
         float tearAmt = (uProximity > 0.001 ? pow(uProximity, 1.5) : 0.0) * uShatter;
         if (tearAmt > 0.001) {
@@ -502,7 +528,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers)
 
       void main() {
         float distToBh = length(vWorldPos - uBhPos);
-        float innerGuard = smoothstep(uShadowRadius * 1.04, uShadowRadius * 1.32, distToBh);
+        float innerGuard = smoothstep(uShadowRadius * 1.06, uShadowRadius * 1.40, distToBh);
         if (innerGuard < 0.01) discard;
 
         vec2 uv = vUv;
@@ -517,7 +543,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers)
         if (tex.a < 0.02) discard;
 
         float camDist = length(vWorldPos - cameraPosition);
-        float nearFade = smoothstep(1.8, 4.6, camDist);
+        float nearFade = smoothstep(1.8, 4.8, camDist);
         float bhMask = computeBhOcclusion(vWorldPos, cameraPosition, uBhPos, uShadowRadius);
 
         float heat = exp(-vLife * 3.8);
@@ -526,7 +552,7 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers)
         float alpha = tex.a * vOpacity * nearFade * bhMask * innerGuard;
         if (alpha < 0.004) discard;
 
-        gl_FragColor = vec4(col * tex.rgb * alpha * (1.12 + 0.42 * heat), alpha);
+        gl_FragColor = vec4(col * tex.rgb * alpha * (1.08 + 0.38 * heat), alpha);
       }
     `,
     transparent: true,
@@ -541,7 +567,6 @@ function buildInfallingEquationSprites(spriteAtlas, sharedUniforms, planeEulers)
 }
 
 export function createEquationDiskSystem(textures) {
-  // Primary Gargantua diagonal tilt (~22 deg bottom-left to top-right)
   const rootGroup = new THREE.Group();
   rootGroup.rotation.z = 0.39;
 
@@ -564,6 +589,10 @@ export function createEquationDiskSystem(textures) {
     texScaleU,
     opacity,
     borderGlow = 0.14,
+    waveAmp = 0.42,
+    waveFreq = 1.6,
+    waveSpeed = 1.1,
+    phase = 0.0,
     tint = new THREE.Color('#dfb97c')
   }) {
     return new THREE.ShaderMaterial({
@@ -577,6 +606,10 @@ export function createEquationDiskSystem(textures) {
         uBorderGlow: { value: borderGlow },
         uProximity: sharedUniforms.uProximity,
         uShatter: sharedUniforms.uShatter,
+        uWaveAmp: { value: waveAmp },
+        uWaveFreq: { value: waveFreq },
+        uWaveSpeed: { value: waveSpeed },
+        uPhase: { value: phase },
         uTint: { value: tint },
         uBhPos: sharedUniforms.uBhPos,
         uShadowRadius: sharedUniforms.uShadowRadius
@@ -591,412 +624,337 @@ export function createEquationDiskSystem(textures) {
   }
 
   // ============================================================================
-  // 16 MULTI-DIRECTIONAL 3D VERTICAL SPIRAL CURTAINS POURING INTO THE BLACK HOLE
-  // FROM EVERY DIRECTION IN 3D SPACE!
-  // - Plane A (Equatorial Gargantua Anchor): sweeping bottom-right foreground + diagonal core streams
-  // - Plane B (Cross-Oblique Upper-Left -> Lower-Right): plunging dramatically from upper-left sky!
-  // - Plane C (Steep Polar Waterfall): arcing down from overhead zenith & rising from deep nadir!
-  // - Plane D (Counter-Oblique Upper-Right & Crossed Deep Planes): full spherical 3D cosmic sculpture!
+  // 34 ORGANIC, NON-SYMMETRIC, DYNAMICALLY PRECESSING & ROTATING 3D VERTICAL RIBBONS!
+  // - 6 Curated Hero Anchor Ribbons (foreground sweeping readable marquee + key vertical curtains)
+  // - 28 Procedurally Varied Multi-Directional 3D Ribbons (irregular inclinations, mixed clockwise &
+  //   counter-clockwise swirl, live gyroscopic plane precession, nutation & silk-wave flutter!)
   // ============================================================================
   const ribbonConfigs = [
-    // --- GROUP A: PRIMARY GARGANTUA EQUATORIAL PLANE (0, 0, 0) ---
+    // 1. FOREGROUND HERO VERTICAL CURTAIN (sweeps bold across bottom-right foreground)
     {
-      planeEuler: [0, 0, 0],
+      planeEuler: [0.02, 0.0, -0.04],
       startAngle: -1.78,
       turns: 0.96,
-      rStart: 3.18,
-      rEnd: 35.0,
-      heightStart: 1.15,
+      chirality: 1,
+      rStart: 3.22,
+      rEnd: 36.0,
+      heightStart: 1.1,
       heightEnd: 6.2,
       outerTiltDeg: 88,
       innerTiltDeg: 18,
-      yOuter: -2.4,
-      yMidLift: -0.9,
+      yOuter: -2.3,
+      yMidLift: -0.8,
+      yWaveAmp: 0.35,
+      yWaveFreq: 1.4,
+      yWavePhase: 0.5,
       spiralPower: 1.10,
       arcUnitScale: 19.0,
       tex: textures.heroRibbon,
-      infallSpeed: 0.115,
+      infallSpeed: 0.14,
       texScaleU: 0.56,
-      opacity: 0.88,
-      borderGlow: 0.26,
+      opacity: 0.84,
+      borderGlow: 0.24,
+      waveAmp: 0.32,
+      waveFreq: 1.4,
+      waveSpeed: 0.95,
+      phase: 0.2,
       tint: new THREE.Color('#f4dca8'),
       targetGroup: outerHeroGroup,
-      rotSpeed: 0.008
+      spinSpeed: 0.045,
+      precessRate: [0.014, 0.018, 0.012],
+      nutateAmp: [0.06, 0.05, 0.06],
+      nutateFreq: [0.22, 0.19, 0.17]
     },
+    // 2. PRIMARY EQUATORIAL VERTICAL WALL A
     {
-      planeEuler: [0, 0, 0],
+      planeEuler: [-0.08, 0.15, 0.06],
       startAngle: -0.52,
-      turns: 1.06,
-      rStart: 3.14,
+      turns: 1.08,
+      chirality: 1,
+      rStart: 3.18,
       rEnd: 42.0,
-      heightStart: 1.55,
-      heightEnd: 9.2,
+      heightStart: 1.4,
+      heightEnd: 8.6,
       outerTiltDeg: 84,
-      innerTiltDeg: 14,
-      yOuter: -0.7,
-      yMidLift: 0.45,
+      innerTiltDeg: 15,
+      yOuter: -0.6,
+      yMidLift: 0.5,
+      yWaveAmp: 0.55,
+      yWaveFreq: 1.8,
+      yWavePhase: 1.1,
       spiralPower: 1.14,
       arcUnitScale: 21.0,
       tex: textures.denseTapestry,
-      infallSpeed: 0.135,
+      infallSpeed: 0.17,
       texScaleU: 0.72,
-      opacity: 0.74,
-      borderGlow: 0.15,
+      opacity: 0.66,
+      borderGlow: 0.14,
+      waveAmp: 0.45,
+      waveFreq: 1.7,
+      waveSpeed: 1.15,
+      phase: 1.4,
       tint: new THREE.Color('#e0be82'),
       targetGroup: innerGroup,
-      rotSpeed: 0.010
+      spinSpeed: 0.068,
+      precessRate: [0.022, -0.026, 0.018],
+      nutateAmp: [0.09, 0.08, 0.09],
+      nutateFreq: [0.28, 0.23, 0.25]
     },
+    // 3. UPPER-LEFT CROSS-OBLIQUE HERO CURTAIN
     {
-      planeEuler: [0, 0, 0],
-      startAngle: -0.52 + Math.PI,
-      turns: 1.08,
-      rStart: 3.14,
-      rEnd: 43.0,
-      heightStart: 1.55,
-      heightEnd: 9.0,
-      outerTiltDeg: 84,
-      innerTiltDeg: 14,
-      yOuter: 1.6,
-      yMidLift: -0.5,
-      spiralPower: 1.14,
-      arcUnitScale: 21.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.132,
-      texScaleU: 0.72,
-      opacity: 0.70,
-      borderGlow: 0.14,
-      tint: new THREE.Color('#d6b072'),
-      targetGroup: innerGroup,
-      rotSpeed: 0.010
-    },
-    {
-      planeEuler: [0, 0, 0],
-      startAngle: 0.25,
-      turns: 1.16,
-      rStart: 3.15,
-      rEnd: 34.0,
-      heightStart: 0.9,
-      heightEnd: 4.3,
-      outerTiltDeg: 87,
-      innerTiltDeg: 20,
-      yOuter: -1.3,
-      yMidLift: -0.45,
-      spiralPower: 1.12,
-      arcUnitScale: 18.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.165,
-      texScaleU: 0.78,
-      opacity: 0.58,
-      borderGlow: 0.16,
-      tint: new THREE.Color('#e6c58b'),
-      targetGroup: innerGroup,
-      rotSpeed: 0.013
-    },
-    {
-      planeEuler: [0, 0, 0],
-      startAngle: -1.15,
-      turns: 1.26,
-      rStart: 3.10,
-      rEnd: 30.0,
-      heightStart: 0.65,
-      heightEnd: 2.5,
-      outerTiltDeg: 89,
-      innerTiltDeg: 22,
-      yOuter: 0.5,
-      yMidLift: 0.75,
-      spiralPower: 1.08,
-      arcUnitScale: 16.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.21,
-      texScaleU: 0.85,
-      opacity: 0.54,
-      borderGlow: 0.18,
-      tint: new THREE.Color('#ebd09c'),
-      targetGroup: innerGroup,
-      rotSpeed: 0.016
-    },
-
-    // --- GROUP B: CROSS-OBLIQUE PLANE (plunging diagonally from UPPER-LEFT -> LOWER-RIGHT!) ---
-    {
-      planeEuler: [0.56, 0.24, -0.82],
-      startAngle: -0.65,
-      turns: 0.98,
-      rStart: 3.20,
+      planeEuler: [0.62, 0.28, -0.84],
+      startAngle: -0.70,
+      turns: 1.02,
+      chirality: -1,
+      rStart: 3.22,
       rEnd: 40.0,
-      heightStart: 1.2,
-      heightEnd: 7.4,
-      outerTiltDeg: 84,
-      innerTiltDeg: 18,
-      yOuter: 0.6,
-      yMidLift: 0.5,
-      spiralPower: 1.14,
-      arcUnitScale: 20.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.145,
-      texScaleU: 0.72,
-      opacity: 0.68,
-      borderGlow: 0.16,
-      tint: new THREE.Color('#e2c187'),
-      targetGroup: innerGroup,
-      rotSpeed: -0.011
-    },
-    {
-      planeEuler: [0.56, 0.24, -0.82],
-      startAngle: -0.65 + Math.PI,
-      turns: 0.98,
-      rStart: 3.20,
-      rEnd: 39.0,
-      heightStart: 1.2,
+      heightStart: 1.15,
       heightEnd: 7.0,
       outerTiltDeg: 84,
       innerTiltDeg: 18,
-      yOuter: -0.7,
-      yMidLift: -0.45,
-      spiralPower: 1.14,
+      yOuter: 0.7,
+      yMidLift: 0.6,
+      yWaveAmp: 0.65,
+      yWaveFreq: 1.6,
+      yWavePhase: 2.3,
+      spiralPower: 1.13,
       arcUnitScale: 20.0,
       tex: textures.denseTapestry,
-      infallSpeed: 0.142,
+      infallSpeed: 0.185,
       texScaleU: 0.72,
       opacity: 0.62,
-      borderGlow: 0.15,
-      tint: new THREE.Color('#d2ab6c'),
-      targetGroup: innerGroup,
-      rotSpeed: -0.011
-    },
-    {
-      planeEuler: [0.64, -0.28, -0.92],
-      startAngle: 0.85,
-      turns: 1.08,
-      rStart: 3.22,
-      rEnd: 34.0,
-      heightStart: 0.85,
-      heightEnd: 4.2,
-      outerTiltDeg: 88,
-      innerTiltDeg: 22,
-      yOuter: 1.1,
-      yMidLift: 0.4,
-      spiralPower: 1.10,
-      arcUnitScale: 18.0,
-      tex: textures.heroRibbon,
-      infallSpeed: 0.16,
-      texScaleU: 0.56,
-      opacity: 0.60,
-      borderGlow: 0.20,
-      tint: new THREE.Color('#eed29d'),
-      targetGroup: outerHeroGroup,
-      rotSpeed: -0.014
-    },
-
-    // --- GROUP C: STEEP POLAR WATERFALL PLANE (arching from TOP ZENITH & BOTTOM NADIR into core!) ---
-    {
-      planeEuler: [1.14, 0.42, 0.34],
-      startAngle: -0.20,
-      turns: 0.92,
-      rStart: 3.22,
-      rEnd: 38.0,
-      heightStart: 1.15,
-      heightEnd: 6.6,
-      outerTiltDeg: 82,
-      innerTiltDeg: 18,
-      yOuter: 0.8,
-      yMidLift: 0.6,
-      spiralPower: 1.15,
-      arcUnitScale: 20.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.155,
-      texScaleU: 0.74,
-      opacity: 0.62,
       borderGlow: 0.16,
-      tint: new THREE.Color('#dfb97a'),
+      waveAmp: 0.52,
+      waveFreq: 1.8,
+      waveSpeed: 1.25,
+      phase: 2.7,
+      tint: new THREE.Color('#e5c489'),
       targetGroup: innerGroup,
-      rotSpeed: 0.012
+      spinSpeed: -0.085,
+      precessRate: [-0.032, 0.028, 0.024],
+      nutateAmp: [0.12, 0.10, 0.11],
+      nutateFreq: [0.31, 0.26, 0.21]
     },
+    // 4. POLAR ZENITH WATERFALL CURTAIN
     {
-      planeEuler: [1.14, 0.42, 0.34],
-      startAngle: -0.20 + Math.PI,
-      turns: 0.92,
-      rStart: 3.22,
-      rEnd: 38.0,
-      heightStart: 1.15,
+      planeEuler: [1.18, 0.44, 0.36],
+      startAngle: -0.15,
+      turns: 0.96,
+      chirality: 1,
+      rStart: 3.24,
+      rEnd: 39.0,
+      heightStart: 1.1,
       heightEnd: 6.4,
       outerTiltDeg: 82,
       innerTiltDeg: 18,
-      yOuter: -0.8,
-      yMidLift: -0.5,
+      yOuter: 0.9,
+      yMidLift: 0.55,
+      yWaveAmp: 0.60,
+      yWaveFreq: 1.9,
+      yWavePhase: 3.5,
       spiralPower: 1.15,
       arcUnitScale: 20.0,
       tex: textures.denseTapestry,
-      infallSpeed: 0.152,
+      infallSpeed: 0.195,
       texScaleU: 0.74,
       opacity: 0.58,
       borderGlow: 0.15,
-      tint: new THREE.Color('#cfa667'),
+      waveAmp: 0.48,
+      waveFreq: 1.6,
+      waveSpeed: 1.3,
+      phase: 4.1,
+      tint: new THREE.Color('#dfb97a'),
       targetGroup: innerGroup,
-      rotSpeed: 0.012
+      spinSpeed: 0.095,
+      precessRate: [0.028, 0.036, -0.026],
+      nutateAmp: [0.13, 0.11, 0.12],
+      nutateFreq: [0.27, 0.33, 0.24]
     },
+    // 5. COUNTER-OBLIQUE UPPER-RIGHT HERO MARQUEE
     {
-      planeEuler: [1.26, -0.52, -0.26],
-      startAngle: 1.35,
-      turns: 1.15,
-      rStart: 3.16,
-      rEnd: 31.0,
-      heightStart: 0.68,
-      heightEnd: 2.9,
-      outerTiltDeg: 88,
-      innerTiltDeg: 24,
-      yOuter: -0.6,
-      yMidLift: 0.7,
-      spiralPower: 1.09,
-      arcUnitScale: 16.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.215,
-      texScaleU: 0.84,
-      opacity: 0.54,
-      borderGlow: 0.20,
-      tint: new THREE.Color('#ecd09c'),
-      targetGroup: innerGroup,
-      rotSpeed: -0.017
-    },
-
-    // --- GROUP D: COUNTER-OBLIQUE & DEEP SPHERICAL CROSS-PLANES (UPPER-RIGHT, FAR-LEFT, FRONT-CROSS!) ---
-    {
-      planeEuler: [-0.66, 0.46, 0.70],
-      startAngle: 0.35,
-      turns: 0.96,
-      rStart: 3.22,
-      rEnd: 39.0,
-      heightStart: 1.1,
-      heightEnd: 6.8,
-      outerTiltDeg: 85,
-      innerTiltDeg: 18,
-      yOuter: 1.0,
-      yMidLift: -0.6,
-      spiralPower: 1.14,
-      arcUnitScale: 20.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.148,
-      texScaleU: 0.74,
-      opacity: 0.60,
-      borderGlow: 0.15,
-      tint: new THREE.Color('#d9b578'),
-      targetGroup: innerGroup,
-      rotSpeed: 0.011
-    },
-    {
-      planeEuler: [-0.66, 0.46, 0.70],
-      startAngle: 0.35 + Math.PI,
-      turns: 0.96,
-      rStart: 3.22,
-      rEnd: 38.0,
-      heightStart: 1.1,
-      heightEnd: 6.5,
-      outerTiltDeg: 85,
-      innerTiltDeg: 18,
-      yOuter: -1.0,
-      yMidLift: 0.55,
-      spiralPower: 1.14,
-      arcUnitScale: 20.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.145,
-      texScaleU: 0.74,
-      opacity: 0.54,
-      borderGlow: 0.14,
-      tint: new THREE.Color('#c89f60'),
-      targetGroup: innerGroup,
-      rotSpeed: 0.011
-    },
-    {
-      planeEuler: [0.42, -0.64, 0.54],
-      startAngle: -1.25,
-      turns: 1.10,
-      rStart: 3.18,
-      rEnd: 33.0,
-      heightStart: 0.85,
-      heightEnd: 3.8,
+      planeEuler: [-0.58, 0.42, 0.68],
+      startAngle: 1.15,
+      turns: 0.94,
+      chirality: -1,
+      rStart: 3.28,
+      rEnd: 37.0,
+      heightStart: 0.95,
+      heightEnd: 4.9,
       outerTiltDeg: 87,
       innerTiltDeg: 20,
-      yOuter: -1.2,
-      yMidLift: 0.8,
+      yOuter: 1.2,
+      yMidLift: -0.6,
+      yWaveAmp: 0.50,
+      yWaveFreq: 1.5,
+      yWavePhase: 4.8,
       spiralPower: 1.11,
-      arcUnitScale: 18.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.185,
-      texScaleU: 0.80,
-      opacity: 0.52,
-      borderGlow: 0.17,
-      tint: new THREE.Color('#e4c389'),
-      targetGroup: innerGroup,
-      rotSpeed: -0.015
-    },
-    {
-      planeEuler: [-0.46, 0.34, -0.58],
-      startAngle: 1.65,
-      turns: 0.90,
-      rStart: 3.30,
-      rEnd: 36.0,
-      heightStart: 0.9,
-      heightEnd: 4.5,
-      outerTiltDeg: 88,
-      innerTiltDeg: 18,
-      yOuter: 1.5,
-      yMidLift: -0.5,
-      spiralPower: 1.12,
       arcUnitScale: 19.0,
       tex: textures.heroRibbon,
-      infallSpeed: 0.128,
+      infallSpeed: 0.175,
+      texScaleU: 0.56,
+      opacity: 0.62,
+      borderGlow: 0.20,
+      waveAmp: 0.44,
+      waveFreq: 1.5,
+      waveSpeed: 1.1,
+      phase: 5.3,
+      tint: new THREE.Color('#f0d49f'),
+      targetGroup: outerHeroGroup,
+      spinSpeed: -0.075,
+      precessRate: [0.026, -0.030, -0.022],
+      nutateAmp: [0.10, 0.09, 0.10],
+      nutateFreq: [0.29, 0.22, 0.26]
+    },
+    // 6. SECONDARY MARQUEE RIBBON (MID-LEFT SWEEP)
+    {
+      planeEuler: [0.38, -0.56, -0.52],
+      startAngle: 2.35,
+      turns: 1.04,
+      chirality: 1,
+      rStart: 3.26,
+      rEnd: 35.0,
+      heightStart: 0.85,
+      heightEnd: 4.5,
+      outerTiltDeg: 88,
+      innerTiltDeg: 20,
+      yOuter: -1.4,
+      yMidLift: 0.7,
+      yWaveAmp: 0.48,
+      yWaveFreq: 1.7,
+      yWavePhase: 0.9,
+      spiralPower: 1.09,
+      arcUnitScale: 18.5,
+      tex: textures.heroRibbon,
+      infallSpeed: 0.165,
       texScaleU: 0.58,
-      opacity: 0.56,
+      opacity: 0.58,
       borderGlow: 0.18,
+      waveAmp: 0.40,
+      waveFreq: 1.6,
+      waveSpeed: 1.2,
+      phase: 0.9,
       tint: new THREE.Color('#ebd09b'),
       targetGroup: outerHeroGroup,
-      rotSpeed: 0.009
-    },
-    {
-      planeEuler: [0.92, 1.08, -0.44],
-      startAngle: -0.10,
-      turns: 0.88,
-      rStart: 4.2,
-      rEnd: 48.0,
-      heightStart: 1.8,
-      heightEnd: 10.2,
-      outerTiltDeg: 76,
-      innerTiltDeg: 16,
-      yOuter: 0.5,
-      yMidLift: -0.8,
-      spiralPower: 1.18,
-      arcUnitScale: 24.0,
-      tex: textures.denseTapestry,
-      infallSpeed: 0.098,
-      texScaleU: 0.66,
-      opacity: 0.36,
-      borderGlow: 0.10,
-      tint: new THREE.Color('#c2995a'),
-      targetGroup: outerHeroGroup,
-      rotSpeed: -0.007
+      spinSpeed: 0.082,
+      precessRate: [-0.024, 0.032, 0.020],
+      nutateAmp: [0.11, 0.10, 0.09],
+      nutateFreq: [0.25, 0.30, 0.22]
     }
   ];
 
+  // Procedurally generate 28 organic, asymmetric, richly varied 3D ribbons filling the entire cosmic sphere!
+  const rng = createRng(20261205);
+  const tintPalette = [
+    new THREE.Color('#f2d7a2'),
+    new THREE.Color('#e6c489'),
+    new THREE.Color('#d9b272'),
+    new THREE.Color('#cca160'),
+    new THREE.Color('#f6e2ba'),
+    new THREE.Color('#c29452')
+  ];
+
+  const EXTRA_RIBBON_COUNT = 28;
+  for (let i = 0; i < EXTRA_RIBBON_COUNT; i++) {
+    // Organic Fibonacci-jittered 3D plane normals covering every direction without artificial grid patterns
+    const u = (i + 0.35 + (rng() - 0.5) * 0.5) / EXTRA_RIBBON_COUNT;
+    const rx = (u - 0.5) * Math.PI * 1.45 + (rng() - 0.5) * 0.45;
+    const ry = i * 2.399963 + (rng() - 0.5) * 0.65; // golden-angle azimuth distribution!
+    const rz = (rng() - 0.5) * Math.PI * 1.35;
+
+    const chirality = rng() < 0.5 ? 1 : -1;
+    const isHeroTex = i % 5 === 0;
+    const isSlender = rng() < 0.42;
+    const isWideVeil = !isSlender && rng() < 0.30;
+
+    const heightStart = isSlender ? (0.45 + rng() * 0.35) : (isWideVeil ? (1.2 + rng() * 0.65) : (0.75 + rng() * 0.5));
+    const heightEnd = isSlender ? (1.8 + rng() * 1.8) : (isWideVeil ? (6.4 + rng() * 4.2) : (3.4 + rng() * 3.0));
+
+    const opacity = isWideVeil
+      ? (0.28 + rng() * 0.16)
+      : (isSlender ? (0.38 + rng() * 0.22) : (0.34 + rng() * 0.22));
+
+    const rStart = 3.14 + rng() * 0.65;
+    const rEnd = 28.0 + rng() * 22.0;
+    const turns = 0.78 + rng() * 0.70;
+    const spinMag = 0.055 + rng() * 0.115;
+
+    ribbonConfigs.push({
+      planeEuler: [rx, ry, rz],
+      startAngle: rng() * Math.PI * 2,
+      turns,
+      chirality,
+      rStart,
+      rEnd,
+      heightStart,
+      heightEnd,
+      outerTiltDeg: 62 + rng() * 30, // organic mix of tall upright & steeply canted walls!
+      innerTiltDeg: 10 + rng() * 22,
+      yOuter: (rng() - 0.5) * 5.2,
+      yMidLift: (rng() - 0.5) * 2.8,
+      yWaveAmp: 0.35 + rng() * 1.15,
+      yWaveFreq: 1.1 + rng() * 1.7,
+      yWavePhase: rng() * Math.PI * 2,
+      spiralPower: 0.98 + rng() * 0.26,
+      arcUnitScale: isHeroTex ? (17.0 + rng() * 5.0) : (16.0 + rng() * 8.0),
+      tex: isHeroTex ? textures.heroRibbon : textures.denseTapestry,
+      infallSpeed: 0.13 + rng() * 0.21,
+      texScaleU: isHeroTex ? (0.48 + rng() * 0.18) : (0.64 + rng() * 0.26),
+      opacity,
+      borderGlow: isSlender ? (0.14 + rng() * 0.12) : (0.08 + rng() * 0.10),
+      waveAmp: 0.32 + rng() * 0.62,
+      waveFreq: 1.1 + rng() * 1.4,
+      waveSpeed: 0.8 + rng() * 1.1,
+      phase: rng() * Math.PI * 2,
+      tint: tintPalette[Math.floor(rng() * tintPalette.length)],
+      targetGroup: rng() < 0.22 ? outerHeroGroup : innerGroup,
+      spinSpeed: chirality * spinMag,
+      precessRate: [
+        (rng() - 0.5) * 0.095,
+        (rng() - 0.5) * 0.095,
+        (rng() - 0.5) * 0.095
+      ],
+      nutateAmp: [
+        0.06 + rng() * 0.16,
+        0.06 + rng() * 0.16,
+        0.06 + rng() * 0.16
+      ],
+      nutateFreq: [
+        0.16 + rng() * 0.32,
+        0.16 + rng() * 0.32,
+        0.16 + rng() * 0.32
+      ]
+    });
+  }
+
   const animatedStreams = [];
-  const uniquePlanes = [];
 
   for (const cfg of ribbonConfigs) {
     const geom = buildVerticalSpiralRibbonGeometry(cfg);
     const mesh = new THREE.Mesh(geom, makeStreamMaterial(cfg.tex, cfg));
     mesh.renderOrder = cfg.targetGroup === outerHeroGroup ? 3 : 2;
 
-    // Host each ribbon inside its own 3D inclined orbital plane pivot!
     const pivot = new THREE.Group();
     pivot.rotation.set(cfg.planeEuler[0], cfg.planeEuler[1], cfg.planeEuler[2], 'XYZ');
     pivot.add(mesh);
     cfg.targetGroup.add(pivot);
 
-    animatedStreams.push({ mesh, rotSpeed: cfg.rotSpeed });
-    uniquePlanes.push(cfg.planeEuler);
+    animatedStreams.push({
+      mesh,
+      pivot,
+      baseEuler: cfg.planeEuler,
+      spinSpeed: cfg.spinSpeed,
+      precessRate: cfg.precessRate,
+      nutateAmp: cfg.nutateAmp,
+      nutateFreq: cfg.nutateFreq,
+      phase: cfg.phase
+    });
   }
 
-  // Multi-directional 3D Floating Equation Sprites spiraling in along ALL 3D planes!
-  const sprites = buildInfallingEquationSprites(textures.spriteAtlas, sharedUniforms, uniquePlanes);
+  // 380 Multi-directional 3D Floating Equation Sprites swirling & plunging in all directions!
+  const sprites = buildInfallingEquationSprites(textures.spriteAtlas, sharedUniforms);
   innerGroup.add(sprites);
+
+  let motionTime = 0;
 
   return {
     rootGroup,
@@ -1004,14 +962,31 @@ export function createEquationDiskSystem(textures) {
     outerHeroGroup,
     sharedUniforms,
     update(dt, elapsed, speed, bhPos, proximity, shatterIntensity) {
-      sharedUniforms.uTime.value = elapsed;
-      sharedUniforms.uSpeed.value = speed;
+      motionTime += dt * speed;
+      sharedUniforms.uTime.value = motionTime;
+      sharedUniforms.uSpeed.value = 1.0;
       sharedUniforms.uBhPos.value.copy(bhPos);
       sharedUniforms.uProximity.value = proximity;
       sharedUniforms.uShatter.value = shatterIntensity;
 
+      const t = motionTime;
       for (const s of animatedStreams) {
-        s.mesh.rotation.y += dt * speed * s.rotSpeed;
+        // 1. Active orbital swirl around each ribbon's own spiral axis (mixed CW & CCW!)
+        s.mesh.rotation.y += dt * speed * s.spinSpeed;
+
+        // 2. Live 3D gyroscopic plane precession + organic nutation wobble!
+        s.pivot.rotation.x =
+          s.baseEuler[0] +
+          t * s.precessRate[0] +
+          Math.sin(t * s.nutateFreq[0] + s.phase) * s.nutateAmp[0];
+        s.pivot.rotation.y =
+          s.baseEuler[1] +
+          t * s.precessRate[1] +
+          Math.cos(t * s.nutateFreq[1] + s.phase * 1.3) * s.nutateAmp[1];
+        s.pivot.rotation.z =
+          s.baseEuler[2] +
+          t * s.precessRate[2] +
+          Math.sin(t * s.nutateFreq[2] + s.phase * 0.7) * s.nutateAmp[2];
       }
 
       const invRootQuat = rootGroup.quaternion.clone().invert();
