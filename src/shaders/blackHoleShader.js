@@ -55,55 +55,55 @@ const fragmentShader = /* glsl */ `
     return v;
   }
 
-  // Sample the rotating inner equation + golden plasma accretion disk at polar crossing
+  // Sample the compact glowing golden inner accretion funnel & Gargantua lensed arches
   vec4 sampleAccretionDisk(vec3 hitPos, vec3 rayDir, int hitCount) {
     float r = length(hitPos.xz);
-    // Physically inspired ISCO inner edge leaving a crisp dark gap inside the photon sphere
-    const float rIn = 2.15;
-    const float rOut = 10.6;
+    // Compact inner funnel (2.10 -> 5.75 Rs) matching orb_05.png & orb_06.png:
+    // Tight blazing golden collar around the black hole without forming an oversized flat outer donut!
+    const float rIn = 2.10;
+    const float rOut = 5.75;
 
     if (r < rIn || r > rOut) return vec4(0.0);
 
     float normR = (r - rIn) / (rOut - rIn);
 
-    // Crisp inner cutoff & graceful outer decay into 3D outer ribbons
     float innerFade = smoothstep(0.0, 0.06, normR);
-    float outerFade = pow(1.0 - smoothstep(0.22, 1.0, normR), 1.9);
+    float outerFade = pow(max(1e-5, 1.0 - smoothstep(0.15, 1.0, normR)), 2.15);
 
     float angle = atan(hitPos.x, hitPos.z);
 
-    // Spiral inward infall streamlines: equations & plasma physically spiral INTO the event horizon!
-    float omega = 0.46 / pow(max(r * 0.42, 0.6), 0.72);
-    float infallLog = log(max(r, 1.0)) * 2.55;
+    // Spiral inward streamlines matching the 2 main sweeping highways entering the funnel
+    float omega = 0.44 / pow(max(r * 0.42, 0.6), 0.72);
+    float infallLog = log(max(r, 1.0)) * 2.15;
     float rotAngle = angle + infallLog + uTime * uSpeed * omega;
 
-    // Continuous radial infall advection (v moves inward toward the photon ring over time)
-    float radialFlow1 = fract(normR * 1.10 + uTime * uSpeed * 0.16);
+    float radialFlow1 = fract(normR * 1.05 + uTime * uSpeed * 0.18);
     float u1 = fract(rotAngle / TWO_PI * 2.0);
     float v1 = clamp(1.0 - radialFlow1, 0.02, 0.98);
     vec4 eq1 = texture2D(uInnerDiskTex, vec2(u1, v1));
 
-    // Secondary tighter logarithmic spiral infall layer
-    float spiralAngle = angle + log(max(r, 1.0)) * 3.8 + uTime * uSpeed * omega * 1.2;
-    float radialFlow2 = fract(normR * 0.85 + uTime * uSpeed * 0.22 + 0.37);
+    float spiralAngle = angle + log(max(r, 1.0)) * 3.4 + uTime * uSpeed * omega * 1.18;
+    float radialFlow2 = fract(normR * 0.85 + uTime * uSpeed * 0.24 + 0.37);
     float u2 = fract(spiralAngle / TWO_PI * 3.0);
     float v2 = clamp(1.0 - radialFlow2, 0.02, 0.98);
     vec4 eq2 = texture2D(uInnerDiskTex, vec2(u2, v2));
 
-    // Smooth silky spiraling plasma filaments pouring inward
-    float n1 = fbm(vec2(rotAngle * 1.4, r * 1.35 + uTime * uSpeed * 0.45));
-    float n2 = fbm(vec2(spiralAngle * 2.4 + 4.1, r * 2.2 + uTime * uSpeed * 0.65));
+    float n1 = fbm(vec2(rotAngle * 1.5, r * 1.6 + uTime * uSpeed * 0.48));
+    float n2 = fbm(vec2(spiralAngle * 2.4 + 4.1, r * 2.4 + uTime * uSpeed * 0.68));
     float silkyStreaks = 0.42 + 0.58 * (n1 * 0.62 + n2 * 0.38);
 
-    // Dual-arm tidal density modulation matching the two bold infalling spiral streams in top view!
-    float spiralArmWave = 0.68 + 0.32 * cos(2.0 * (angle + infallLog * 0.92) + uTime * uSpeed * 0.35);
+    // Signature twin diagonal spiral clefts (matching the dark wedges touching the funnel in orb_05/orb_06!)
+    float cleftPhase = angle - (-0.35 + log(max(r / 2.65, 0.5)) * 1.45);
+    float cleftMask = mix(0.28, 1.0, smoothstep(-0.75, 0.65, cos(2.0 * cleftPhase)));
+    // Keep cleft subtle right on the blazing inner photon collar, stronger further out
+    float radialCleft = mix(1.0, cleftMask, smoothstep(0.08, 0.65, normR));
 
-    // Concentrated hot golden-white rim right near inner ISCO, quickly falling off
-    float innerRimGlow = exp(-normR * 8.2) * (0.58 + 0.36 * silkyStreaks);
-    float midPlasma = exp(-normR * 3.2) * 0.17 * silkyStreaks * spiralArmWave;
+    // Hot golden-white collar hugging the black hole shadow
+    float innerRimGlow = exp(-normR * 5.2) * (0.64 + 0.38 * silkyStreaks);
+    float midPlasma = exp(-normR * 2.6) * 0.20 * silkyStreaks * radialCleft;
 
-    float eqSignal = (eq1.a * 0.90 + eq2.a * 0.44 * (1.0 - normR * 0.45)) * (0.55 + 0.45 * spiralArmWave);
-    float density = (eqSignal * (0.68 + 0.50 * exp(-normR * 3.4)) + innerRimGlow + midPlasma) * innerFade * outerFade;
+    float eqSignal = (eq1.a * 0.88 + eq2.a * 0.42 * (1.0 - normR * 0.45)) * radialCleft;
+    float density = (eqSignal * (0.64 + 0.52 * exp(-normR * 2.8)) + innerRimGlow + midPlasma) * innerFade * outerFade;
 
     // Rich champagne-gold & warm ivory-white Interstellar palette
     vec3 colHot = vec3(1.00, 0.96, 0.87);   // incandescent warm-white near ISCO
