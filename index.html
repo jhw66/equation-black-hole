@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Gargantua — Singularity of Equations</title>
+    <link rel="stylesheet" href="/src/styles/main.css" />
+  </head>
+  <body>
+    <canvas id="scene-canvas"></canvas>
+
+    <!-- Minimalist Cinematic HUD -->
+    <header class="hud-top">
+      <button id="btn-edge" class="hud-pill active" type="button" title="Edge-on Gargantua Perspective">
+        ( EDGE VIEW )
+      </button>
+      <button id="btn-top" class="hud-pill" type="button" title="Overhead Spiral Vortex Perspective">
+        ( TOP VIEW )
+      </button>
+      <button id="btn-controls" class="hud-pill" type="button" aria-expanded="false" aria-controls="control-drawer">
+        ( CONTROLS )
+      </button>
+    </header>
+
+    <!-- Collapsible Translucent Controls Drawer (closed by default for pure cinema) -->
+    <aside id="control-drawer" class="control-drawer" aria-hidden="true">
+      <div class="drawer-header">
+        <span class="drawer-title">SINGULARITY PARAMETERS</span>
+        <button id="btn-pause" class="drawer-action" type="button">PAUSE</button>
+      </div>
+
+      <label class="control-row">
+        <div class="control-label">
+          <span>ORBITAL VELOCITY</span>
+          <span id="val-speed" class="control-val">1.00×</span>
+        </div>
+        <input id="slider-speed" type="range" min="0" max="2.5" step="0.05" value="1.0" />
+      </label>
+
+      <label class="control-row">
+        <div class="control-label">
+          <span>GRAVITATIONAL LENSING</span>
+          <span id="val-lensing" class="control-val">1.00</span>
+        </div>
+        <input id="slider-lensing" type="range" min="0.2" max="1.6" step="0.02" value="1.0" />
+      </label>
+
+      <label class="control-row">
+        <div class="control-label">
+          <span>PHOTON BLOOM</span>
+          <span id="val-bloom" class="control-val">0.68</span>
+        </div>
+        <input id="slider-bloom" type="range" min="0" max="1.4" step="0.02" value="0.68" />
+      </label>
+
+      <div class="drawer-footer">
+        <button id="btn-reset" class="drawer-reset" type="button">RESET CAMERA</button>
+      </div>
+    </aside>
+
+    <!-- Whisper-Quiet Bottom Telemetry & Interaction Hints -->
+    <footer class="hud-bottom">
+      <div class="hud-hints">
+        <span>DRAG TO ORBIT</span>
+        <span>GRAB CORE TO SHIFT</span>
+        <span>SCROLL TO ZOOM</span>
+      </div>
+      <div class="hud-telemetry">
+        <span class="telemetry-formula">r<sub>s</sub> = 2GM / c<sup>2</sup></span>
+        <span id="telemetry-angles">θ 12° · φ 05°</span>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
